@@ -71,6 +71,7 @@ const grammarCases = [
     text: 'def greet():\n  name = "hi"\n  print(name)\n',
     symbolRange: range(1, 1, 3, 14),
     referenceRange: range(3, 9, 3, 13),
+    declarationRange: range(2, 3, 2, 7),
     bad: "def (",
   },
   {
@@ -80,6 +81,7 @@ const grammarCases = [
     text: 'class Greeter {\n  void greet() {\n    var name = "hi";\n    System.Console.WriteLine(name);\n  }\n}\n',
     symbolRange: range(2, 3, 5, 4),
     referenceRange: range(4, 30, 4, 34),
+    declarationRange: range(3, 9, 3, 13),
     bad: "class {",
   },
   {
@@ -89,6 +91,7 @@ const grammarCases = [
     text: 'fn greet() {\n  let name = "hi";\n  println!("{}", name);\n}\n',
     symbolRange: range(1, 1, 4, 2),
     referenceRange: range(3, 18, 3, 22),
+    declarationRange: range(2, 7, 2, 11),
     bad: "fn {",
   },
   {
@@ -98,6 +101,7 @@ const grammarCases = [
     text: "int greet() {\n  int name = 0;\n  return name;\n}\n",
     symbolRange: range(1, 5, 1, 12),
     referenceRange: range(3, 10, 3, 14),
+    declarationRange: range(2, 7, 2, 11),
     bad: "int (",
   },
 ] as const;
@@ -121,6 +125,15 @@ describe("Knowledge AST parser", () => {
             range: fixture.referenceRange,
           }),
         );
+        if ("declarationRange" in fixture) {
+          expect(result.references).not.toContainEqual(
+            expect.objectContaining({
+              kind: "local",
+              name: "name",
+              range: fixture.declarationRange,
+            }),
+          );
+        }
         const module = result.symbols.find(
           (item) => item.name === file.relPath && item.kind === "Module",
         );
@@ -341,6 +354,19 @@ describe("Knowledge AST parser", () => {
           ].join("\n"),
         );
         const result = success(yield* parseAstSource(file));
+        const ambiguous = success(
+          yield* parseAstSource(
+            input(
+              "ambiguous.ts",
+              "function helper() {}\nfunction outer() { function helper() {} helper(); }\nfunction caller() { helper(); }\n",
+            ),
+          ),
+        );
+        expect(ambiguous.symbols.filter((item) => item.name === "helper")).toHaveLength(2);
+        expect(
+          ambiguous.references.filter((item) => item.kind === "call" && item.name === "helper"),
+        ).toHaveLength(2);
+        expect(ambiguous.edges.filter((edge) => edge.type === "CALLS")).toEqual([]);
         const symbols = new Map(result.symbols.map((item) => [item.name, item]));
         expect(
           result.edges

@@ -150,6 +150,35 @@ describe("Knowledge chunking", () => {
     }),
   );
 
+  it.effect("rejects invalid budgets and retains small positive budgets", () =>
+    Effect.gen(function* () {
+      for (const context of [0, -1, NaN, Infinity, 0.5]) {
+        const failure = yield* Stream.runCollect(
+          chunkTextStream("abc", model(context), { config }),
+        ).pipe(Effect.flip);
+        expect(failure.code).toBe("chunking_failed");
+      }
+      for (const fallbackTokenLimit of [0, -1, NaN, Infinity]) {
+        const failure = new KnowledgeOperationError({ code: "chunking_failed", cause: "missing" });
+        const fallback = { ...model(1), getContextLength: () => Effect.fail(failure) };
+        expect(
+          (yield* Stream.runCollect(
+            chunkTextStream("abc", fallback, {
+              config: { ...config, fallbackTokenLimit },
+            }),
+          ).pipe(Effect.flip)).code,
+        ).toBe("chunking_failed");
+      }
+      for (const fileInfo of [undefined, { relPath: "large.txt", sizeBytes: 100 }]) {
+        const chunks = yield* Stream.runCollect(
+          chunkTextStream("abcd", model(1), { config, ...(fileInfo ? { fileInfo } : {}) }),
+        );
+        expect(chunks.map((chunk) => chunk.text)).toEqual(["a", "b", "c", "d"]);
+        expect(chunks.every((chunk) => chunk.tokenCount <= 1)).toBe(true);
+      }
+    }),
+  );
+
   it.effect("keeps chunk hashes deterministic and associated with path, ordinal and content", () =>
     Effect.gen(function* () {
       const hash = hashChunk("src/one.ts", 0, "export const value = 1;");

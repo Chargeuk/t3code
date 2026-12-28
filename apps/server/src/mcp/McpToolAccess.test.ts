@@ -1,6 +1,7 @@
 import { expect, it } from "@effect/vitest";
 import {
   EnvironmentId,
+  KnowledgeNotFoundError,
   OrchestratorMcpEnvironmentTarget,
   OrchestratorMcpFailure,
   ProviderInstanceId,
@@ -21,6 +22,8 @@ import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.t
 import * as McpHttpServer from "./McpHttpServer.ts";
 import * as McpInvocationContext from "./McpInvocationContext.ts";
 import * as McpToolAccess from "./McpToolAccess.ts";
+import * as KnowledgeMcpToolkit from "./KnowledgeMcpToolkit.ts";
+import * as RepositoryKnowledge from "../knowledge/RepositoryKnowledge.ts";
 import { liveThreadShell } from "./McpToolAccess.testkit.ts";
 
 const supervisedThreadId = ThreadId.make("thread:supervised");
@@ -242,6 +245,93 @@ const fullAccessLinkedClient: McpInvocationContext.McpInvocationScope = {
   client: { ...fullAccessClient.client!, linked: true },
 };
 const previewOnly = { ...fullAccess, capabilities: new Set(["preview"] as const) };
+
+it.effect.each([
+  ["t3_knowledge_retrieve", { sourceIds: ["source"], query: "query", limit: 1 }],
+  ["t3_knowledge_reingest", { target: { root: "/repository" } }],
+  ["t3_knowledge_ast_symbols", { sourceId: "source" }],
+  ["t3_knowledge_ast_definition", { sourceId: "source", selector: { name: "name" } }],
+  ["t3_knowledge_ast_references", { sourceId: "source", selector: { name: "name" } }],
+  ["t3_knowledge_ast_calls", { sourceId: "source", symbolId: "symbol" }],
+  ["t3_knowledge_ast_imports", { sourceId: "source" }],
+] as const)("authorizes Knowledge filesystem access for %s", ([tool, args]) =>
+  Effect.gen(function* () {
+    const server = yield* McpServer.McpServer;
+    const invoke = (
+      scope: McpInvocationContext.McpInvocationScope,
+      environmentId?: EnvironmentId,
+    ) =>
+      server
+        .callTool({
+          name: tool,
+          arguments: { ...args, ...(environmentId ? { environmentId } : {}) },
+        })
+        .pipe(
+          Effect.provideService(McpInvocationContext.McpInvocationContext, scope),
+          Effect.provideService(McpSchema.McpServerClient, mcpClient),
+          Effect.map(({ content }) =>
+            JSON.parse(content.map((part) => (part.type === "text" ? part.text : "")).join("")),
+          ),
+        );
+    const narrowedClient = {
+      ...fullAccessClient,
+      client: {
+        ...fullAccessClient.client!,
+        narrowedTo: { runtimeMode: "auto" as const, interactionMode: "default" as const },
+      },
+    };
+    for (const scope of [
+      supervised,
+      plan,
+      supervisedClient,
+      readOnlyClient,
+      previewOnly,
+      ended,
+      mismatchedProvider,
+      narrowedClient,
+    ]) {
+      expect((yield* invoke(scope)).code).toMatch(/capability_denied|parent_not_active/);
+    }
+    for (const scope of [fullAccess, fullAccessClient, fullAccessLinkedClient]) {
+      expect((yield* invoke(scope))._tag).toBe("KnowledgeNotFoundError");
+    }
+    expect((yield* invoke(supervised, EnvironmentId.make("environment-box"))).code).toBe(
+      "capability_denied",
+    );
+  }).pipe(
+    Effect.provide(
+      McpHttpServer.toolkitRegistration(
+        KnowledgeMcpToolkit.KnowledgeToolkit,
+        KnowledgeMcpToolkit.layer,
+      ).pipe(
+        Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
+        Layer.provideMerge(
+          Layer.mock(ThreadManagement.ThreadManagementService)({
+            getThreadShell: (id) => Effect.succeed(shells.get(id) ?? null),
+          }),
+        ),
+        Layer.provideMerge(
+          Layer.mock(RepositoryKnowledge.RepositoryKnowledge)({
+            retrieve: () =>
+              Effect.fail(new KnowledgeNotFoundError({ entity: "source", id: "source" })),
+            admit: () =>
+              Effect.fail(new KnowledgeNotFoundError({ entity: "source", id: "source" })),
+            astListSymbols: () =>
+              Effect.fail(new KnowledgeNotFoundError({ entity: "source", id: "source" })),
+            astFindDefinition: () =>
+              Effect.fail(new KnowledgeNotFoundError({ entity: "source", id: "source" })),
+            astFindReferences: () =>
+              Effect.fail(new KnowledgeNotFoundError({ entity: "source", id: "source" })),
+            astCallGraph: () =>
+              Effect.fail(new KnowledgeNotFoundError({ entity: "source", id: "source" })),
+            astModuleImports: () =>
+              Effect.fail(new KnowledgeNotFoundError({ entity: "source", id: "source" })),
+          }),
+        ),
+      ),
+    ),
+  ),
+);
 
 it.effect.each([
   ["reads", ended, {}, "ran"],

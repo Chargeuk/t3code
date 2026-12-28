@@ -153,6 +153,7 @@ function KnowledgeSourceRow({
   const active = run?.status === "running" && run.operation === "ingest";
   const unsettled =
     run?.status === "queued" || run?.status === "running" || run?.status === "cleanup";
+  const ingestBlocked = unsettled && (run?.operation === "remove" || run?.status === "cleanup");
 
   const act = async (action: "admit" | "cancel" | "remove") => {
     if (busy) return;
@@ -205,7 +206,7 @@ function KnowledgeSourceRow({
         <Button
           variant="outline"
           size="sm"
-          disabled={busy || !canAdmit}
+          disabled={busy || !canAdmit || ingestBlocked}
           onClick={() => void act("admit")}
         >
           {source.indexedAt === null ? "Ingest" : "Re-ingest"}

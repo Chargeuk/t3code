@@ -205,3 +205,32 @@ it("allows an available provider's model despite another discovery failure and r
     .element(screen.getByRole("combobox", { name: "Embedding provider and model" }))
     .toHaveTextContent("Choose an embedding model");
 });
+
+it("rejects blank required endpoints and restores their defaults", async () => {
+  setup();
+  const registry = AtomRegistry.make();
+  using _registry = { [Symbol.dispose]: () => registry.dispose() };
+  await using screen = await render(view(registry, laptopId));
+  for (const [label, key, defaultValue] of [
+    ["LM Studio endpoint", "lmStudioBaseUrl", DEFAULT_SERVER_SETTINGS.knowledge.lmStudioBaseUrl],
+    ["Chroma URL", "chromaUrl", DEFAULT_SERVER_SETTINGS.knowledge.chromaUrl],
+  ] as const) {
+    const input = screen.getByRole("textbox", { name: label });
+    await userEvent.fill(input, "http://example.test");
+    await userEvent.keyboard("{Enter}");
+    await userEvent.fill(input, "   ");
+    await userEvent.keyboard("{Enter}");
+    await expect.element(input).toHaveAttribute("aria-invalid", "true");
+    expect(registry.get(state.settings.get(laptopId)!).knowledge[key]).toBe("http://example.test");
+    await screen.getByRole("button", { name: `Restore default ${label}` }).click();
+    await expect.element(input).toHaveValue(defaultValue);
+    await expect.element(input).not.toHaveAttribute("aria-invalid", "true");
+    expect(registry.get(state.settings.get(laptopId)!).knowledge[key]).toBe(defaultValue);
+    await userEvent.fill(input, "http://example.test");
+    await userEvent.keyboard("{Enter}");
+    await userEvent.fill(input, "");
+    await screen.getByRole("button", { name: `Restore default ${label}` }).click();
+    await expect.element(input).toHaveValue(defaultValue);
+    expect(registry.get(state.settings.get(laptopId)!).knowledge[key]).toBe(defaultValue);
+  }
+});

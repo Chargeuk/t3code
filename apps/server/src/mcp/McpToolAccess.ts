@@ -124,6 +124,19 @@ export const reads = <P, A, E, R>(handle: (params: P) => Effect.Effect<A, E, R>)
     () => Effect.void,
   );
 
+export const readsFilesystem = <P, A, E, R>(handle: (params: P) => Effect.Effect<A, E, R>) => {
+  const check = readCaller().pipe(
+    Effect.tap(assertLiveCaller),
+    Effect.tap((caller) =>
+      assertFullAccess(caller, "Reading environment files requires full access."),
+    ),
+  );
+  return declare(
+    (params: P) => check.pipe(Effect.flatMap(() => handle(params))),
+    () => check,
+  );
+};
+
 export const readsAsCaller = <P, A, E, R>(handle: (params: P) => Effect.Effect<A, E, R>) =>
   declare((params: P) => requireThreadCaller.pipe(Effect.flatMap(() => handle(params))), undefined);
 

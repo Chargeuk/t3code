@@ -1,4 +1,5 @@
 import { it } from "@effect/vitest";
+import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
@@ -127,6 +128,135 @@ it.effect("intersects OpenAI discovery with the accepted model choices", () =>
     ]);
     expect(result.failures).toEqual([]);
   }).pipe(Effect.provide(sdkLayer(sdkStubs()))),
+);
+
+it.effect("guards OpenAI endpoints for discovery and embedding resolution", () => {
+  const openai = vi.fn(sdkStubs().openai);
+  return Effect.gen(function* () {
+    const service = yield* EmbeddingModels.EmbeddingModels;
+    for (const endpoint of [
+      "http://example.com/v1",
+      "http://localhost.example.com",
+      "ftp://localhost",
+      "not a url",
+    ]) {
+      const endpointConfig = { ...config, openaiBaseUrl: endpoint };
+      expect(
+        (yield* service.discover(endpointConfig)).failures.map((failure) => failure.provider),
+      ).toContain("openai");
+      expect((yield* service.resolve(openAiSelection, endpointConfig).pipe(Effect.flip)).code).toBe(
+        "embedding_unavailable",
+      );
+    }
+    expect(openai).not.toHaveBeenCalled();
+    for (const endpoint of [
+      "https://example.com/v1",
+      "http://localhost:1234/v1",
+      "http://127.0.0.2:1234/v1",
+      "http://[::1]:1234/v1",
+    ]) {
+      const endpointConfig = { ...config, openaiBaseUrl: endpoint };
+      expect((yield* service.discover(endpointConfig)).failures).toEqual([]);
+      const model = yield* service.resolve(openAiSelection, endpointConfig);
+      expect(yield* model.embedBatch(["code"])).toHaveLength(1);
+    }
+  }).pipe(Effect.provide(sdkLayer(sdkStubs({ openai }))));
+});
+
+it.effect("checks the SDK environment default when the configured endpoint is blank", () => {
+  const openai = vi.fn(sdkStubs().openai);
+  return Effect.gen(function* () {
+    {
+      const service = yield* EmbeddingModels.EmbeddingModels;
+      for (const openaiBaseUrl of [undefined, "", "  "]) {
+        const endpointConfig = {
+          ...config,
+          ...(openaiBaseUrl === undefined ? {} : { openaiBaseUrl }),
+        };
+        expect(
+          (yield* service.discover(endpointConfig)).failures.map((failure) => failure.provider),
+        ).toContain("openai");
+        expect(
+          (yield* service.resolve(openAiSelection, endpointConfig).pipe(Effect.flip)).code,
+        ).toBe("embedding_unavailable");
+      }
+      expect(openai).not.toHaveBeenCalled();
+      const model = yield* service.resolve(openAiSelection, {
+        ...config,
+        openaiBaseUrl: "https://safe.example/v1",
+      });
+      yield* model.embedBatch(["code"]);
+      yield* service
+        .resolve(openAiSelection, config)
+        .pipe(
+          Effect.provide(
+            ConfigProvider.layer(
+              ConfigProvider.fromEnv({ env: { OPENAI_BASE_URL: "http://127.0.0.1:1234/v1" } }),
+            ),
+          ),
+        );
+      expect(openai).toHaveBeenLastCalledWith({
+        apiKey: "test-key",
+        baseUrl: "http://127.0.0.1:1234/v1",
+      });
+      yield* service
+        .resolve(openAiSelection, { ...config, openaiBaseUrl: "" })
+        .pipe(
+          Effect.provide(
+            ConfigProvider.layer(ConfigProvider.fromEnv({ env: { OPENAI_BASE_URL: "  " } })),
+          ),
+        );
+      expect(openai).toHaveBeenLastCalledWith({
+        apiKey: "test-key",
+        baseUrl: "https://api.openai.com/v1",
+      });
+    }
+  }).pipe(
+    Effect.provide(
+      sdkLayer(sdkStubs({ openai })).pipe(
+        Layer.provideMerge(
+          ConfigProvider.layer(
+            ConfigProvider.fromEnv({ env: { OPENAI_BASE_URL: "http://example.com/v1" } }),
+          ),
+        ),
+      ),
+    ),
+  );
+});
+
+it.effect("disables SDK redirects for discovery and embeddings", () =>
+  Effect.gen(function* () {
+    const fetch = vi.fn(
+      async (url: string | URL | Request, _init?: RequestInit) =>
+        new Response(
+          JSON.stringify(
+            String(url).includes("/models")
+              ? { data: [{ id: openAiSelection.model }] }
+              : { data: [{ index: 0, embedding: [1] }] },
+          ),
+          {
+            status: 200,
+            headers: { "content-type": "application/json" },
+          },
+        ),
+    );
+    vi.stubGlobal("fetch", fetch);
+    try {
+      const defaults = yield* EmbeddingModels.EmbeddingSdk;
+      const sdk = sdkStubs({ openai: defaults.openai });
+      yield* Effect.gen(function* () {
+        const service = yield* EmbeddingModels.EmbeddingModels;
+        const endpointConfig = { ...config, openaiBaseUrl: "https://example.com/v1" };
+        expect((yield* service.discover(endpointConfig)).failures).toEqual([]);
+        const model = yield* service.resolve(openAiSelection, endpointConfig);
+        yield* model.embedBatch(["code"]);
+        expect(fetch).toHaveBeenCalledTimes(2);
+        expect(fetch.mock.calls.every(([, init]) => init?.redirect === "error")).toBe(true);
+      }).pipe(Effect.provide(sdkLayer(sdk)));
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  }),
 );
 
 it.effect("keeps discovery failures independent and exposes safe domain errors", () =>

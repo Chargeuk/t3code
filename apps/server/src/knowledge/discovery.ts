@@ -1,5 +1,8 @@
-// @effect-diagnostics nodeBuiltinImport:off -- SHA-256 matches the existing file/chunk hash format.
+// @effect-diagnostics nodeBuiltinImport:off -- Descriptor containment and open flags are not exposed by FileSystem.
 import * as NodeCrypto from "node:crypto";
+import * as NodeFS from "node:fs";
+import * as NodeFSP from "node:fs/promises";
+import * as NodeOS from "node:os";
 
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -60,6 +63,9 @@ const defaultFileFilters: KnowledgeFileFilters = {
 };
 
 export type IndexedFile = { readonly relPath: string; readonly fileHash: string };
+export type ReadableDiscoveredFile = KnowledgeDiscoveredFile & {
+  readonly identity: { readonly device: string; readonly inode: string };
+};
 export type DiscoveredFileHash = KnowledgeDiscoveredFile & { readonly fileHash: string };
 export type DeltaPlan = {
   readonly unchanged: ReadonlyArray<IndexedFile>;
@@ -67,6 +73,9 @@ export type DeltaPlan = {
   readonly added: ReadonlyArray<DiscoveredFileHash>;
   readonly deleted: ReadonlyArray<IndexedFile>;
 };
+
+// oxlint-disable-next-line t3code/no-global-process-runtime -- Descriptor path support is an OS property.
+const isLinux = () => NodeOS.platform() === "linux";
 
 const matchesExclude = (relPath: string, excludes: ReadonlyArray<string>) => {
   const segments = relPath.split("/");
@@ -122,6 +131,13 @@ export const discoverFiles = Effect.fn("Knowledge.discoverFiles")(function* (
   const path = yield* Path.Path;
   const vcs = yield* VcsProcess.VcsProcess;
   const root = yield* findRepoRoot(startPath);
+  if (isLinux())
+    yield* Effect.tryPromise({
+      try: async () => {
+        await NodeFSP.realpath("/proc/self/fd");
+      },
+      catch: (cause) => new KnowledgeOperationError({ code: "discovery_failed", cause }),
+    });
   const includes = filters?.includes.length ? filters.includes : defaultFileFilters.includes;
   const excludes = [...new Set([...defaultFileFilters.excludes, ...(filters?.excludes ?? [])])];
   const hasGit = yield* fs
@@ -179,7 +195,7 @@ export const discoverFiles = Effect.fn("Knowledge.discoverFiles")(function* (
     }
   }
 
-  const files: KnowledgeDiscoveredFile[] = [];
+  const files: ReadableDiscoveredFile[] = [];
   for (const relPath of [...new Set(relPaths)].sort()) {
     if (matchesExclude(relPath, excludes)) continue;
     const ext = path.extname(relPath).slice(1).toLowerCase();
@@ -188,34 +204,82 @@ export const discoverFiles = Effect.fn("Knowledge.discoverFiles")(function* (
       .realPath(path.resolve(root, relPath))
       .pipe(Effect.orElseSucceed(() => undefined));
     if (absPath === undefined || !isWithinRoot(path, absPath, root)) continue;
-    const stat = yield* fs.stat(absPath).pipe(Effect.orElseSucceed(() => undefined));
-    if (stat?.type !== "File") continue;
-    const isText = yield* Effect.gen(function* () {
-      const file = yield* fs.open(absPath, { flag: "r" });
+    const admitted = yield* withGuardedFile(root, absPath, undefined, async (handle, stat) => {
       const buffer = new Uint8Array(2048);
       let bytesRead = 0;
       while (bytesRead < buffer.length) {
-        const count = yield* file.read(buffer.subarray(bytesRead));
-        if (count === 0) break;
-        bytesRead += count;
+        const result = await handle.read(buffer, bytesRead, buffer.length - bytesRead, null);
+        if (result.bytesRead === 0) break;
+        bytesRead += result.bytesRead;
       }
-      return !buffer.subarray(0, bytesRead).includes(0);
-    }).pipe(
-      Effect.scoped,
-      Effect.orElseSucceed(() => false),
-    );
-    if (isText) files.push({ absPath, relPath, ext, size: Number(stat.size) });
+      return buffer.subarray(0, bytesRead).includes(0)
+        ? undefined
+        : {
+            size: Number(stat.size),
+            identity: { device: String(stat.dev), inode: String(stat.ino) },
+          };
+    }).pipe(Effect.orElseSucceed(() => undefined));
+    if (admitted) files.push({ absPath, relPath, ext, ...admitted });
   }
   return { root, files };
 });
 
-export const hashFile = Effect.fn("Knowledge.hashFile")(function* (absPath: string) {
-  const fs = yield* FileSystem.FileSystem;
-  const bytes = yield* fs
-    .readFile(absPath)
-    .pipe(
-      Effect.mapError((cause) => new KnowledgeOperationError({ code: "file_read_failed", cause })),
-    );
+const withGuardedFile = Effect.fn("Knowledge.withGuardedFile")(function* <A>(
+  root: string,
+  absPath: string,
+  identity: ReadableDiscoveredFile["identity"] | undefined,
+  read: (handle: NodeFSP.FileHandle, stat: NodeFS.BigIntStats) => Promise<A>,
+) {
+  const path = yield* Path.Path;
+  return yield* Effect.tryPromise({
+    try: async () => {
+      if (!isWithinRoot(path, absPath, root)) throw new Error("File is outside the root");
+      const before = isLinux() ? undefined : await NodeFSP.lstat(absPath, { bigint: true });
+      if (
+        before &&
+        (!before.isFile() || before.ino === 0n || (await NodeFSP.realpath(absPath)) !== absPath)
+      ) {
+        throw new Error("File identity could not be validated");
+      }
+      const handle = await NodeFSP.open(
+        absPath,
+        NodeFS.constants.O_RDONLY |
+          (NodeFS.constants.O_NOFOLLOW ?? 0) |
+          (NodeFS.constants.O_NONBLOCK ?? 0),
+      );
+      try {
+        const stat = await handle.stat({ bigint: true });
+        if (
+          !stat.isFile() ||
+          stat.ino === 0n ||
+          (identity &&
+            (String(stat.dev) !== identity.device || String(stat.ino) !== identity.inode)) ||
+          (before && (stat.dev !== before.dev || stat.ino !== before.ino)) ||
+          (isLinux() && (await NodeFSP.realpath(`/proc/self/fd/${handle.fd}`)) !== absPath)
+        ) {
+          throw new Error("File identity could not be validated");
+        }
+        return await read(handle, stat);
+      } finally {
+        await handle.close();
+      }
+    },
+    catch: (cause) => new KnowledgeOperationError({ code: "file_read_failed", cause }),
+  });
+});
+
+export const readDiscoveredFile = Effect.fn("Knowledge.readDiscoveredFile")(function* (
+  root: string,
+  file: ReadableDiscoveredFile,
+) {
+  return yield* withGuardedFile(root, file.absPath, file.identity, (handle) => handle.readFile());
+});
+
+export const hashFile = Effect.fn("Knowledge.hashFile")(function* (
+  root: string,
+  file: ReadableDiscoveredFile,
+) {
+  const bytes = yield* readDiscoveredFile(root, file);
   return NodeCrypto.createHash("sha256").update(bytes).digest("hex");
 });
 

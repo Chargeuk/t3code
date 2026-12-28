@@ -77,6 +77,7 @@ export function KnowledgeSourceForm({
             value={root}
             onChange={(event) => setRoot(event.target.value)}
             placeholder="/path/to/repository"
+            required
             spellCheck={false}
             disabled={disabled || busy}
           />
@@ -97,7 +98,8 @@ export function KnowledgeSourceForm({
         </Button>
       </div>
       <p className="text-xs text-muted-foreground">
-        Choose a folder on this environment. Project registration is optional.
+        Choose a folder on this environment. A folder inside a Git repository indexes the entire
+        repository. Other folders are indexed directly. Project registration is optional.
       </p>
       {browsing && !disabled ? (
         <div className="space-y-2 rounded-lg border border-border p-3">

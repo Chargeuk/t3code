@@ -2,6 +2,7 @@ import {
   AuthEnvironmentMaintainScope,
   AuthDiagnosticsReadScope,
   AuthFilesystemReadScope,
+  KnowledgeNotFoundError,
   AuthProvidersManageScope,
   AuthSettingsWriteScope,
   DEFAULT_SERVER_SETTINGS,
@@ -132,6 +133,39 @@ describe("RPC scope middleware", () => {
     }).pipe(Effect.scoped),
   );
 });
+
+it.effect.each([
+  { scopes: [AuthOrchestrationOperateScope], missing: AuthFilesystemReadScope },
+  { scopes: [AuthFilesystemReadScope], missing: AuthOrchestrationOperateScope },
+  { scopes: [AuthOrchestrationOperateScope, AuthFilesystemReadScope], missing: undefined },
+])("requires both grants for Knowledge admission", ({ scopes, missing }) =>
+  Effect.gen(function* () {
+    const group = WsRpcGroup.omit(
+      ...[...WsRpcGroup.requests.keys()].filter(
+        (tag): tag is Exclude<keyof typeof RPC_REQUIRED_SCOPES, typeof WS_METHODS.knowledgeAdmit> =>
+          tag !== WS_METHODS.knowledgeAdmit,
+      ),
+    );
+    const client = yield* RpcTest.makeClient(group).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          group.toLayerHandler(WS_METHODS.knowledgeAdmit, () =>
+            Effect.fail(new KnowledgeNotFoundError({ entity: "source", id: "source" })),
+          ),
+          RpcAuthorization.layer(scopes),
+        ),
+      ),
+    );
+    const result = yield* client[WS_METHODS.knowledgeAdmit]({
+      target: { root: "/repository" },
+    }).pipe(Effect.flip);
+    expect(result).toMatchObject(
+      missing === undefined
+        ? { _tag: "KnowledgeNotFoundError" }
+        : { _tag: "EnvironmentAuthorizationError", requiredPermission: missing },
+    );
+  }).pipe(Effect.scoped),
+);
 
 describe("settings mutation authorization", () => {
   const group = WsRpcGroup.omit(

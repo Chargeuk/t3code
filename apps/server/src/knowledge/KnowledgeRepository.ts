@@ -79,6 +79,7 @@ const emptyCounts: Knowledge.KnowledgeRunCounts = {
 };
 
 type AdmitInput = {
+  readonly chromaUrl: string;
   readonly sourceId: Knowledge.KnowledgeSourceId;
   readonly runId: Knowledge.KnowledgeRunId;
   readonly root: string;
@@ -122,6 +123,7 @@ export class KnowledgeRepository extends Context.Service<
       { readonly run: Knowledge.KnowledgeRunSummary; readonly changed: boolean },
       Knowledge.KnowledgeError
     >;
+    readonly bindStore: (url: string) => Effect.Effect<string, Knowledge.KnowledgeError>;
     readonly claimOldest: (
       now: string,
     ) => Effect.Effect<Knowledge.KnowledgeRunSummary | null, Knowledge.KnowledgeError>;
@@ -273,8 +275,18 @@ const make = Effect.gen(function* () {
     persistenceError,
   );
 
+  const bindStore = Effect.fn("KnowledgeRepository.bindStore")(function* (url: string) {
+    yield* sql`INSERT INTO knowledge_store_binding(singleton, url) VALUES (1, ${url}) ON CONFLICT(singleton) DO NOTHING`;
+    const rows = yield* sql<{
+      url: string;
+    }>`SELECT url FROM knowledge_store_binding WHERE singleton = 1`;
+    return rows[0]!.url;
+  }, persistenceError);
+
   const admit = Effect.fn("KnowledgeRepository.admit")(
     function* (input: AdmitInput) {
+      yield* sql`DELETE FROM knowledge_store_binding WHERE NOT EXISTS (SELECT 1 FROM knowledge_runs WHERE status IN ('queued', 'running', 'cleanup')) AND NOT EXISTS (SELECT 1 FROM knowledge_sources WHERE indexed_at IS NOT NULL) AND NOT EXISTS (SELECT 1 FROM knowledge_embedding_identity)`;
+      yield* bindStore(input.chromaUrl);
       const existing = yield* resolve({ root: input.root });
       if (existing === null) {
         yield* sql`
@@ -531,6 +543,7 @@ const make = Effect.gen(function* () {
     resolve,
     getRun,
     admit,
+    bindStore,
     claimOldest,
     recover,
     progress,

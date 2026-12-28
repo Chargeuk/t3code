@@ -5,6 +5,7 @@
 (function_definition name: (identifier) @local.definition)
 (class_definition name: (identifier) @local.definition)
 (parameters (identifier) @local.definition)
+(assignment left: (identifier) @local.definition)
 (assignment left: (pattern (identifier) @local.definition))
 (assignment left: (pattern_list (pattern (identifier) @local.definition)))
 

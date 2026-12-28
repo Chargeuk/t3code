@@ -9,6 +9,7 @@ import { vi } from "vite-plus/test";
 import {
   AuthAccessReadScope,
   AuthAccessWriteScope,
+  AuthFilesystemReadScope,
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
   AuthPreviewOperateScope,
@@ -207,7 +208,6 @@ describe("command permissions", () => {
   it.effect.each([
     WS_METHODS.scheduledTasksDelete,
     ORCHESTRATION_V2_WS_METHODS.stopWorkflow,
-    WS_METHODS.knowledgeAdmit,
     WS_METHODS.knowledgeCancel,
     WS_METHODS.knowledgeRemove,
   ])("uses the target grant for both availability and execution of %s", (method) =>
@@ -223,6 +223,28 @@ describe("command permissions", () => {
         expect(registry.get(permissions.permissionAtom(other))).toBe(false);
         const denied = yield* permissions.authorize(registry, other).pipe(Effect.flip);
         expect(denied._tag).toBe("EnvironmentAuthorizationError");
+      }),
+    ),
+  );
+  it.effect("requires both operate and filesystem read grants to admit Knowledge", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const registry = yield* setup;
+        const admit = createCommandPermissions(runtime, WS_METHODS.knowledgeAdmit);
+        for (const scopes of [
+          [AuthOrchestrationOperateScope],
+          [AuthFilesystemReadScope],
+          [AuthOrchestrationOperateScope, AuthFilesystemReadScope],
+        ]) {
+          registry.set(
+            sessions(env),
+            AsyncResult.success({ ...grant(false), scopes, permissions: scopes }),
+          );
+          const allowed = scopes.length === 2;
+          expect(registry.get(admit.permissionAtom(env))).toBe(allowed);
+          const result = yield* admit.authorize(registry, env).pipe(Effect.exit);
+          expect(result._tag).toBe(allowed ? "Success" : "Failure");
+        }
       }),
     ),
   );

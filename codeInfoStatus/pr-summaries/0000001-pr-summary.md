@@ -2,7 +2,7 @@
 
 - Plan: `planning/0000001-repository-knowledge.md`
 - Repository scope: T3 Code, current repository only; no additional repositories.
-- Manual proof bundle: `codeInfoStatus/manual-proof/0000001/`
+- Historical manual proof bundle (removed from the current tree): `codeInfoStatus/manual-proof/0000001/`
 
 ## Final Summary
 
@@ -15,4 +15,4 @@
 
 - The recorded filtered build and final coordinated `check:changed` pass succeeded, including 429 tests across 28 files. All 22 tasks and their permitted testing items are complete; validation covers the selected changed files and affected checks.
 - The latest review settlement created no new work from zero recoverable findings. Substantive remote review was unavailable, so review coverage remains partial and does not establish approval.
-- Latest screenshot export was unavailable; the manual-proof bundle retains earlier visual evidence. External human acceptance remains pending.
+- Latest screenshot export was unavailable. Earlier visual evidence was retained in the manual-proof bundle at the time; that bundle is not present in the current tree. External human acceptance remains pending.

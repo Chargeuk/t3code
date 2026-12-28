@@ -1,6 +1,8 @@
 import * as Context from "effect/Context";
+import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 
@@ -79,6 +81,7 @@ export const EmbeddingSdk = Context.Reference<{
       return new OpenAI({
         apiKey,
         ...(baseUrl === undefined ? {} : { baseURL: baseUrl }),
+        fetchOptions: { redirect: "error" },
         timeout: 30_000,
         maxRetries: 0,
       });
@@ -107,6 +110,21 @@ export class EmbeddingModels extends Context.Service<
 
 const openAiModels = ["text-embedding-3-small", "text-embedding-3-large"] as const;
 const isKnowledgeOperationError = Schema.is(Knowledge.KnowledgeOperationError);
+
+function isSafeOpenAiEndpoint(baseUrl: string): boolean {
+  try {
+    const url = new URL(baseUrl);
+    return (
+      url.protocol === "https:" ||
+      (url.protocol === "http:" &&
+        (url.hostname === "localhost" ||
+          url.hostname === "[::1]" ||
+          /^127(?:\.\d{1,3}){3}$/.test(url.hostname)))
+    );
+  } catch {
+    return false;
+  }
+}
 
 function toWebSocketUrl(value: string): string {
   if (value.startsWith("http://")) return value.replace(/^http:/i, "ws:");
@@ -201,11 +219,26 @@ const make = Effect.gen(function* () {
         cause: new Error("OpenAI embedding key is not configured."),
       });
     }
+    // Capture the SDK's environment default so it cannot change after validation.
+    const envBaseUrl = yield* Config.String("OPENAI_BASE_URL").pipe(
+      Config.option,
+      Effect.mapError((cause) => embeddingError("embedding_unavailable", cause)),
+    );
+    const baseUrl =
+      config.openaiBaseUrl?.trim() ||
+      Option.getOrUndefined(envBaseUrl)?.trim() ||
+      "https://api.openai.com/v1";
+    if (!isSafeOpenAiEndpoint(baseUrl)) {
+      return yield* new Knowledge.KnowledgeOperationError({
+        code: "embedding_unavailable",
+        cause: new Error("OpenAI endpoint must use HTTPS unless it is loopback."),
+      });
+    }
     return yield* Effect.tryPromise({
       try: () =>
         sdk.openai({
           apiKey,
-          ...(config.openaiBaseUrl === undefined ? {} : { baseUrl: config.openaiBaseUrl }),
+          baseUrl,
         }),
       catch: (cause) => embeddingError("embedding_unavailable", cause),
     });
@@ -339,7 +372,8 @@ const make = Effect.gen(function* () {
     }
 
     const client = yield* openAiClient(config);
-    const countTokens = Effect.fn("EmbeddingModels.openAiCountTokens")(function* (text: string) {
+    // Token counts run inside the enclosing chunk or embedding operation's span.
+    const countTokens = Effect.fnUntraced(function* (text: string) {
       const encoding = yield* tokenizer;
       return yield* Effect.try({
         try: () => encoding.encode(text).length,

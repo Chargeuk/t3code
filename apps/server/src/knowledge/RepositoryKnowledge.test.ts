@@ -16,12 +16,14 @@ import * as Queue from "effect/Queue";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
+import * as TestClock from "effect/testing/TestClock";
 import { ChildProcessSpawner } from "effect/process";
 import { vi } from "vite-plus/test";
 
 import * as Knowledge from "../../../../packages/contracts/src/knowledge.ts";
 import { ServerEnvironmentIdentity } from "../environment/ServerEnvironment.ts";
 import migration from "../persistence/Migrations/081_RepositoryKnowledge.ts";
+import bindingMigration from "../persistence/Migrations/082_KnowledgeStoreBinding.ts";
 import * as Sqlite from "../persistence/Sqlite.ts";
 import * as Settings from "../serverSettings.ts";
 import * as VcsProcess from "../vcs/VcsProcess.ts";
@@ -41,6 +43,7 @@ type VectorRow = {
 };
 const sdk = vi.hoisted(() => ({
   rows: new Map<string, VectorRow>(),
+  urls: [] as string[],
   exists: false,
   failDelete: false,
   get: vi.fn(),
@@ -57,6 +60,9 @@ vi.mock("chromadb", async (importOriginal) => {
   return {
     ...actual,
     ChromaClient: class {
+      constructor(config: { host: string }) {
+        sdk.urls.push(config.host);
+      }
       getCollection = sdk.getCollection;
       getOrCreateCollection = sdk.getOrCreateCollection;
       deleteCollection = sdk.deleteCollection;
@@ -78,6 +84,7 @@ function matches(where: Where, metadata: VectorRow["metadata"]): boolean {
 
 function setup() {
   sdk.rows.clear();
+  sdk.urls.length = 0;
   sdk.exists = false;
   sdk.failDelete = false;
   for (const value of Object.values(sdk)) if (typeof value === "function") value.mockReset();
@@ -189,8 +196,10 @@ function setup() {
       const sql = yield* SqlClient.SqlClient;
       if (
         (yield* sql`SELECT name FROM sqlite_schema WHERE name = 'knowledge_sources'`).length === 0
-      )
+      ) {
         yield* migration;
+        yield* bindingMigration;
+      }
     }),
   ).pipe(Layer.provideMerge(Sqlite.layerMemory));
   const secretReads: unknown[] = [];
@@ -273,6 +282,106 @@ const observeRun = Effect.fn("Knowledge.test.observeRun")(function* (
     Stream.runHead,
   );
   assert.equal(snapshot._tag, "Some");
+});
+
+it.effect("retains the admitted vector store after a settings change", () => {
+  const state = setup();
+  return Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const root = yield* fs.makeTempDirectoryScoped({ prefix: "knowledge-store-" });
+    yield* write(root, "README.md", Deterministic.fixtureTexts[0]);
+    const settings = yield* Settings.ServerSettingsService;
+    const original = (yield* settings.getSettings).knowledge.chromaUrl;
+    const scope = yield* Scope.fork(yield* Effect.scope);
+    const service = Context.get(
+      yield* Layer.buildWithScope(Live.layer, scope),
+      RepositoryKnowledge,
+    );
+    const first = (yield* service.admit({ target: { root } })).run;
+    assert.deepEqual((yield* service.waitTerminal({ runId: first.runId })).error, null);
+    yield* settings.updateSettings({ knowledge: { chromaUrl: "http://other-store:8000" } });
+    yield* Scope.close(scope, Exit.void);
+    const restarted = yield* open();
+    const removal = (yield* restarted.remove({ sourceId: first.sourceId })).run;
+    assert.equal((yield* restarted.waitTerminal({ runId: removal.runId })).status, "completed");
+    assert.isTrue(sdk.urls.length > 0);
+    assert.deepEqual([...new Set(sdk.urls)], [new URL(original).hostname]);
+    const next = (yield* restarted.admit({ target: { root } })).run;
+    assert.equal((yield* restarted.waitTerminal({ runId: next.runId })).status, "completed");
+    assert.equal(sdk.urls.at(-1), "other-store");
+  }).pipe(Effect.provide(state.dependencies), Effect.scoped);
+});
+
+it.effect("completes recovered removal when its collection was already deleted", () => {
+  const state = setup();
+  return Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const root = yield* fs.makeTempDirectoryScoped({ prefix: "knowledge-missing-store-" });
+    yield* write(root, "README.md", Deterministic.fixtureTexts[0]);
+    const scope = yield* Scope.fork(yield* Effect.scope);
+    const service = Context.get(
+      yield* Layer.buildWithScope(Live.layer, scope),
+      RepositoryKnowledge,
+    );
+    const first = (yield* service.admit({ target: { root } })).run;
+    assert.equal((yield* service.waitTerminal({ runId: first.runId })).status, "completed");
+    yield* Scope.close(scope, Exit.void);
+    const repository = yield* Repository.KnowledgeRepository;
+    const removal = (yield* repository.admit({
+      chromaUrl: (yield* (yield* Settings.ServerSettingsService).getSettings).knowledge.chromaUrl,
+      sourceId: first.sourceId,
+      runId: Knowledge.KnowledgeRunId.make("recovered-removal"),
+      root,
+      operation: "remove",
+      embedding: null,
+      now: first.admittedAt,
+    })).run;
+    assert.equal((yield* repository.claimOldest(first.admittedAt))?.status, "cleanup");
+    sdk.rows.clear();
+    sdk.exists = false;
+    const restarted = yield* open();
+    yield* observeRun(
+      restarted,
+      removal.runId,
+      (run) =>
+        run.status === "completed" ||
+        (run.status === "cleanup" && run.error?.code === "cleanup_failed"),
+    );
+    assert.equal((yield* repository.getRun(removal.runId)).status, "completed");
+    assert.isNull((yield* restarted.resolve({ sourceId: first.sourceId })).source?.indexedAt);
+    assert.isNull((yield* restarted.list({})).embeddingIdentity);
+  }).pipe(Effect.provide(state.dependencies), Effect.scoped);
+});
+
+it.effect("retries a failed worker claim without spinning", () => {
+  const state = setup();
+  return Effect.gen(function* () {
+    const firstClaim = yield* Deferred.make<void>();
+    let claims = 0;
+    const repositoryOf = Repository.KnowledgeRepository.of;
+    using _repository = vi
+      .spyOn(Repository.KnowledgeRepository, "of")
+      .mockImplementation((delegate) =>
+        repositoryOf({
+          ...delegate,
+          claimOldest: Effect.fn("Knowledge.test.claimFailure")(function* (now) {
+            claims += 1;
+            if (claims === 1) {
+              yield* Deferred.succeed(firstClaim, undefined);
+              return yield* new Knowledge.KnowledgeOperationError({
+                code: "persistence_failed",
+                cause: new Error("temporary"),
+              });
+            }
+            return yield* delegate.claimOldest(now);
+          }),
+        }),
+      );
+    yield* open();
+    yield* Deferred.await(firstClaim);
+    yield* TestClock.adjust("1 second");
+    assert.equal(claims, 2);
+  }).pipe(Effect.provide(state.dependencies), Effect.scoped);
 });
 
 it.effect(
@@ -656,7 +765,9 @@ it.effect.each(["added", "changed", "unchanged"] as const)(
       );
       const changed = (yield* service.admit({ target: { root } })).run;
       assert.equal((yield* service.waitTerminal({ runId: changed.runId })).status, "completed");
-      const fileHash = yield* Discovery.hashFile(path.join(root, "z.ts"));
+      const found = yield* Discovery.discoverFiles(root);
+      const file = found.files.find((item) => item.relPath === "z.ts")!;
+      const fileHash = yield* Discovery.hashFile(found.root, file);
       const repository = yield* Repository.KnowledgeRepository;
       assert.equal(
         (yield* repository.files(baseline.sourceId)).find((file) => file.relPath === "z.ts")

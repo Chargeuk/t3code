@@ -1,4 +1,10 @@
-import { AuthSettingsWriteScope, isSecretReference, type EnvironmentId } from "@t3tools/contracts";
+import {
+  AuthSettingsWriteScope,
+  DEFAULT_SERVER_SETTINGS,
+  isSecretReference,
+  type EnvironmentId,
+} from "@t3tools/contracts";
+import { useState } from "react";
 
 import { useEnvironmentSettings, useUpdateEnvironmentSettings } from "../../hooks/useSettings";
 import { useEnvironment } from "../../state/environments";
@@ -153,14 +159,14 @@ function KnowledgeSettingsForm({ environmentId }: { readonly environmentId: Envi
             title={<label htmlFor="knowledge-lmstudio-url">LM Studio endpoint</label>}
             description="Address of LM Studio on this environment or its network."
             control={
-              <div className="w-80 max-w-full">
-                <DraftInput
-                  id="knowledge-lmstudio-url"
-                  value={settings.lmStudioBaseUrl}
-                  disabled={disabled}
-                  onCommit={(next) => update({ knowledge: { lmStudioBaseUrl: next.trim() } })}
-                />
-              </div>
+              <RequiredEndpoint
+                id="knowledge-lmstudio-url"
+                label="LM Studio endpoint"
+                value={settings.lmStudioBaseUrl}
+                defaultValue={DEFAULT_SERVER_SETTINGS.knowledge.lmStudioBaseUrl}
+                disabled={disabled}
+                onCommit={(next) => update({ knowledge: { lmStudioBaseUrl: next } })}
+              />
             }
           />
           <SettingsRow
@@ -213,16 +219,16 @@ function KnowledgeSettingsForm({ environmentId }: { readonly environmentId: Envi
         <SettingsSection title="Vector storage">
           <SettingsRow
             title={<label htmlFor="knowledge-chroma-url">Chroma URL</label>}
-            description="Address of the persistent Chroma service used by this environment."
+            description="A changed URL is saved and takes effect for Knowledge once indexed content is removed and pending runs finish."
             control={
-              <div className="w-80 max-w-full">
-                <DraftInput
-                  id="knowledge-chroma-url"
-                  value={settings.chromaUrl}
-                  disabled={disabled}
-                  onCommit={(next) => update({ knowledge: { chromaUrl: next.trim() } })}
-                />
-              </div>
+              <RequiredEndpoint
+                id="knowledge-chroma-url"
+                label="Chroma URL"
+                value={settings.chromaUrl}
+                defaultValue={DEFAULT_SERVER_SETTINGS.knowledge.chromaUrl}
+                disabled={disabled}
+                onCommit={(next) => update({ knowledge: { chromaUrl: next } })}
+              />
             }
           />
         </SettingsSection>
@@ -269,6 +275,57 @@ function KnowledgeSettingsForm({ environmentId }: { readonly environmentId: Envi
       {indexQuery.error ? (
         <p role="alert" className="text-sm text-destructive">
           {indexQuery.error}
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
+function RequiredEndpoint({
+  id,
+  label,
+  value,
+  defaultValue,
+  disabled,
+  onCommit,
+}: {
+  readonly id: string;
+  readonly label: string;
+  readonly value: string;
+  readonly defaultValue: string;
+  readonly disabled: boolean;
+  readonly onCommit: (value: string) => void;
+}) {
+  const [invalid, setInvalid] = useState(false);
+  return (
+    <div className="w-80 max-w-full space-y-2">
+      <DraftInput
+        id={id}
+        value={value}
+        disabled={disabled}
+        onFocusCapture={() => setInvalid(false)}
+        aria-invalid={invalid || undefined}
+        aria-describedby={invalid ? `${id}-error` : undefined}
+        onCommit={(next) => {
+          const trimmed = next.trim();
+          setInvalid(trimmed.length === 0);
+          if (trimmed) onCommit(trimmed);
+        }}
+      />
+      <Button
+        variant="outline"
+        size="sm"
+        disabled={disabled}
+        onClick={() => {
+          setInvalid(false);
+          onCommit(defaultValue);
+        }}
+      >
+        Restore default {label}
+      </Button>
+      {invalid ? (
+        <p id={`${id}-error`} role="alert" className="text-sm text-destructive">
+          Enter an endpoint. The previous value was kept.
         </p>
       ) : null}
     </div>

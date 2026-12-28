@@ -172,14 +172,16 @@ export const layer = McpToolAccess.toLayer(
       t3_knowledge_resolve: McpToolAccess.reads((input: { target: KnowledgeSourceTarget }) =>
         knowledge.resolve(input.target),
       ),
-      t3_knowledge_retrieve: McpToolAccess.reads(knowledge.retrieve),
-      t3_knowledge_reingest: McpToolAccess.writes(knowledge.admit, { linkedCallers: "allowed" }),
+      t3_knowledge_retrieve: McpToolAccess.readsFilesystem(knowledge.retrieve),
+      t3_knowledge_reingest: McpToolAccess.writesEnvironment(knowledge.admit, {
+        linkedCallers: "allowed",
+      }),
       t3_knowledge_wait: McpToolAccess.reads(knowledge.waitTerminal),
-      t3_knowledge_ast_symbols: McpToolAccess.reads(knowledge.astListSymbols),
-      t3_knowledge_ast_definition: McpToolAccess.reads(knowledge.astFindDefinition),
-      t3_knowledge_ast_references: McpToolAccess.reads(knowledge.astFindReferences),
-      t3_knowledge_ast_calls: McpToolAccess.reads(knowledge.astCallGraph),
-      t3_knowledge_ast_imports: McpToolAccess.reads(knowledge.astModuleImports),
+      t3_knowledge_ast_symbols: McpToolAccess.readsFilesystem(knowledge.astListSymbols),
+      t3_knowledge_ast_definition: McpToolAccess.readsFilesystem(knowledge.astFindDefinition),
+      t3_knowledge_ast_references: McpToolAccess.readsFilesystem(knowledge.astFindReferences),
+      t3_knowledge_ast_calls: McpToolAccess.readsFilesystem(knowledge.astCallGraph),
+      t3_knowledge_ast_imports: McpToolAccess.readsFilesystem(knowledge.astModuleImports),
     };
   }),
 );

@@ -1,3 +1,7 @@
+// @effect-diagnostics nodeBuiltinImport:off -- Mock file identities for portable descriptor validation.
+import * as NodeFSP from "node:fs/promises";
+import * as NodeOS from "node:os";
+
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
 import { VcsProcessOutputLimitError } from "@t3tools/contracts";
@@ -6,10 +10,26 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import { ChildProcessSpawner } from "effect/process";
+import { vi } from "vite-plus/test";
 
 import * as VcsProcess from "../vcs/VcsProcess.ts";
 import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
-import { buildDeltaPlan, discoverFiles, findRepoRoot, hashFile } from "./discovery.ts";
+import {
+  buildDeltaPlan,
+  discoverFiles,
+  findRepoRoot,
+  hashFile,
+  readDiscoveredFile,
+} from "./discovery.ts";
+
+vi.mock("node:fs/promises", async (importOriginal) => {
+  const actual = await importOriginal<typeof NodeFSP>();
+  return { ...actual, lstat: vi.fn(actual.lstat) };
+});
+vi.mock("node:os", async (importOriginal) => {
+  const actual = await importOriginal<typeof NodeOS>();
+  return { ...actual, platform: vi.fn(actual.platform) };
+});
 
 const layerTest = Layer.mergeAll(WorkspacePaths.layer, VcsProcess.layer).pipe(
   Layer.provideMerge(NodeServices.layer),
@@ -247,16 +267,63 @@ describe("Knowledge discovery", () => {
       const missing = yield* findRepoRoot(path.join(root, "missing")).pipe(Effect.flip);
       expect(missing.code).toBe("source_unavailable");
       yield* write(root, "hello.txt", "hello");
-      expect(yield* hashFile(path.join(root, "hello.txt"))).toBe(
+      const found = yield* discoverFiles(root);
+      const file = found.files[0]!;
+      expect(yield* hashFile(found.root, file)).toBe(
         "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824",
       );
-      const unreadable = yield* hashFile(path.join(root, "missing")).pipe(Effect.flip);
+      expect(new TextDecoder().decode(yield* readDiscoveredFile(found.root, file))).toBe("hello");
+      const mismatch = { ...file, identity: { ...file.identity, inode: "0" } };
+      expect((yield* hashFile(found.root, mismatch).pipe(Effect.flip)).code).toBe(
+        "file_read_failed",
+      );
+      expect((yield* readDiscoveredFile(found.root, mismatch).pipe(Effect.flip)).code).toBe(
+        "file_read_failed",
+      );
+      const unreadable = yield* hashFile(found.root, {
+        ...file,
+        absPath: path.join(root, "missing"),
+      }).pipe(Effect.flip);
       expect(unreadable.code).toBe("file_read_failed");
     }).pipe(
       Effect.provideService(VcsProcess.VcsProcess, noGit),
       Effect.provide(layerTest),
       Effect.scoped,
     ),
+  );
+
+  it.effect(
+    "guards reads with path and handle identities when descriptor paths are unavailable",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-knowledge-portable-" });
+        yield* write(root, "hello.txt", "hello");
+        vi.mocked(NodeOS.platform).mockReturnValue("darwin");
+        try {
+          const found = yield* discoverFiles(root);
+          const file = found.files[0]!;
+          expect(new TextDecoder().decode(yield* readDiscoveredFile(found.root, file))).toBe(
+            "hello",
+          );
+          const lstat = vi.mocked(NodeFSP.lstat);
+          lstat.mockImplementationOnce((async (...args: Parameters<typeof NodeFSP.lstat>) => {
+            const actual = await vi.importActual<typeof NodeFSP>("node:fs/promises");
+            const stat = await actual.lstat(...args);
+            return Object.assign(Object.create(stat), { ino: 0n });
+          }) as typeof NodeFSP.lstat);
+          expect((yield* hashFile(found.root, file).pipe(Effect.flip)).code).toBe(
+            "file_read_failed",
+          );
+        } finally {
+          vi.mocked(NodeOS.platform).mockReset();
+          vi.mocked(NodeFSP.lstat).mockReset();
+        }
+      }).pipe(
+        Effect.provideService(VcsProcess.VcsProcess, noGit),
+        Effect.provide(layerTest),
+        Effect.scoped,
+      ),
   );
 });
 

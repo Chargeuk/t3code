@@ -134,6 +134,8 @@ it.layer(NodeServices.layer)("migrate-dev-db", (it) => {
             VALUES ('knowledge-source', 'index.ts', '{"symbols":[],"edges":[]}')`;
             yield* sql`INSERT INTO knowledge_embedding_identity (singleton, identity_json)
             VALUES (1, '{"provider":"openai","model":"text-embedding-3-small","dimensions":1536}')`;
+            yield* sql`INSERT INTO knowledge_store_binding (singleton, url)
+            VALUES (1, 'https://source.example')`;
           }),
         );
         const readKnowledgeIndex = Effect.gen(function* () {
@@ -214,6 +216,15 @@ it.layer(NodeServices.layer)("migrate-dev-db", (it) => {
         assert.deepStrictEqual(
           yield* withDatabase(result.databasePath, readKnowledgeIndex),
           sourceIndex,
+        );
+        yield* withDatabase(
+          result.databasePath,
+          Effect.gen(function* () {
+            const sql = yield* SqlClient.SqlClient;
+            assert.deepStrictEqual(yield* sql`SELECT * FROM knowledge_store_binding`, []);
+            yield* sql`INSERT INTO knowledge_store_binding (singleton, url)
+              VALUES (1, 'https://dev.example')`;
+          }),
         );
       }),
   );

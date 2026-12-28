@@ -270,11 +270,14 @@ function buildCallEdges(
   file: Knowledge.KnowledgeIndexedFile,
 ): Knowledge.KnowledgeAstEdge[] {
   const edges: Knowledge.KnowledgeAstEdge[] = [];
+  const callees = new Map<string, Knowledge.KnowledgeAstSymbol | null>();
+  for (const symbol of symbols) {
+    if (symbol.symbolId === moduleSymbolId) continue;
+    callees.set(symbol.name, callees.has(symbol.name) ? null : symbol);
+  }
   for (const reference of references) {
     if (reference.kind !== "call") continue;
-    const callee = symbols.find(
-      (symbol) => symbol.symbolId !== moduleSymbolId && symbol.name === reference.name,
-    );
+    const callee = callees.get(reference.name);
     if (!callee) continue;
     const caller =
       findEnclosingSymbol(symbols, reference.range.start, moduleSymbolId) ??
@@ -508,10 +511,18 @@ function collectReferences(
   file: Knowledge.KnowledgeIndexedFile,
 ): Knowledge.KnowledgeAstReference[] {
   const references: Knowledge.KnowledgeAstReference[] = [];
+  const localDefinitions = new Set(
+    matches.flatMap((match) =>
+      match.captures
+        .filter((capture) => capture.name === "local.definition")
+        .map((capture) => capture.node.id),
+    ),
+  );
   for (const match of matches) {
     for (const capture of match.captures) {
       const kind = referenceKindMap[capture.name];
       if (!kind) continue;
+      if (kind === "local" && localDefinitions.has(capture.node.id)) continue;
       const nameCapture = match.captures.find((item) => item.name === "name");
       const name = getNodeText(nameCapture?.node) || getNodeText(capture.node);
       if (!name) continue;

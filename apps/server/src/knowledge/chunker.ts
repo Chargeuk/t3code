@@ -5,6 +5,7 @@ import * as NodePath from "node:path";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 
+import { KnowledgeOperationError } from "../../../../packages/contracts/src/knowledge.ts";
 import type {
   KnowledgeChunk,
   KnowledgeChunkingOptions,
@@ -157,7 +158,7 @@ function genericChunks(text: string, model: TokenModel, maxTokens: number) {
           const tokenCount = yield* model.countTokens(piece);
           return tokenCount <= maxTokens
             ? Stream.succeed({ text: piece, tokenCount })
-            : sliceToFit(model, piece, Math.floor(maxTokens * 0.85), false);
+            : sliceToFit(model, piece, Math.max(1, Math.floor(maxTokens * 0.85)), false);
         }),
       ),
     ),
@@ -178,7 +179,7 @@ function oversizedProse(block: string, model: TokenModel, maxTokens: number) {
           const tokenCount = yield* model.countTokens(unit);
           return tokenCount <= maxTokens
             ? Stream.succeed({ text: unit, tokenCount })
-            : sliceToFit(model, unit, Math.floor(maxTokens * 0.9), true);
+            : sliceToFit(model, unit, Math.max(1, Math.floor(maxTokens * 0.9)), true);
         }),
       ),
     ),
@@ -218,6 +219,12 @@ export const chunkTextStream: KnowledgeChunkTextStream = (text, model, options) 
         Effect.map((context) => Math.floor(context * config.tokenSafetyMargin)),
         Effect.orElseSucceed(() => config.fallbackTokenLimit),
       );
+      if (!Number.isFinite(maxTokens) || maxTokens < 1) {
+        return yield* new KnowledgeOperationError({
+          code: "chunking_failed",
+          cause: new Error("Invalid chunk token budget."),
+        });
+      }
       const fileInfo = options?.fileInfo;
       const ext = fileInfo ? NodePath.extname(fileInfo.relPath).slice(1).toLowerCase() : "";
       const useProse =

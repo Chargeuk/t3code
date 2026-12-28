@@ -1,4 +1,5 @@
 import { assert, it } from "@effect/vitest";
+import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Result from "effect/Result";
@@ -6,6 +7,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 
 import * as Knowledge from "../../../../packages/contracts/src/knowledge.ts";
 import migration from "../persistence/Migrations/081_RepositoryKnowledge.ts";
+import bindingMigration from "../persistence/Migrations/082_KnowledgeStoreBinding.ts";
 import * as Sqlite from "../persistence/Sqlite.ts";
 import * as Repository from "./KnowledgeRepository.ts";
 
@@ -13,7 +15,10 @@ const database = Layer.effectDiscard(
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
     const tables = yield* sql`SELECT name FROM sqlite_schema WHERE name = 'knowledge_sources'`;
-    if (tables.length === 0) yield* migration;
+    if (tables.length === 0) {
+      yield* migration;
+      yield* bindingMigration;
+    }
   }),
 ).pipe(Layer.provideMerge(Sqlite.layerMemory));
 const layer = Repository.layer.pipe(Layer.provideMerge(database));
@@ -71,6 +76,7 @@ const astFile: Repository.KnowledgeAstFile = {
   imports: { ...file, imports: [] },
 };
 const admission = {
+  chromaUrl: "http://localhost:8000",
   sourceId,
   runId,
   root: "/repos/a",
@@ -325,4 +331,21 @@ it.effect(
       assert.isNull(yield* repository.getEmbeddingIdentity());
       assert.deepEqual(yield* repository.claimEmbeddingIdentity(identity), identity);
     }).pipe(Effect.provide(layer)),
+);
+
+it.effect("invalidates legacy AST coverage without discarding indexed vectors on upgrade", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* migration;
+    yield* sql`INSERT INTO knowledge_sources(source_id, root, created_at, updated_at, indexed_at, file_count, chunk_count, ast_coverage_json) VALUES ('legacy', '/legacy', ${now}, ${now}, ${now}, 1, 2, '{}')`;
+    yield* bindingMigration;
+    const rows = yield* sql<{
+      indexed_at: string | null;
+      chunk_count: number;
+      ast_coverage_json: string | null;
+    }>`SELECT indexed_at, chunk_count, ast_coverage_json FROM knowledge_sources WHERE source_id = 'legacy'`;
+    assert.equal(rows[0]?.indexed_at, now);
+    assert.equal(rows[0]?.chunk_count, 2);
+    assert.isNull(rows[0]?.ast_coverage_json);
+  }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
 );

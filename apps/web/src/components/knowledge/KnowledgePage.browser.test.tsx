@@ -208,6 +208,8 @@ it("renders persisted run changes across remount and keeps admission and cleanup
   const queuedRow = screen.getByRole("region", { name: "/waiting", exact: true });
   await expect.element(activeRow.getByText("src/index.ts")).toBeVisible();
   await expect.element(queuedRow.getByRole("status")).toMatchTextContent("Queue position 1");
+  await expect.element(queuedRow.getByRole("button", { name: "Re-ingest" })).toBeEnabled();
+  await expect.element(activeRow.getByRole("button", { name: "Re-ingest" })).toBeEnabled();
   await expect
     .element(queuedRow.getByRole("button", { name: "Cancel ingest" }))
     .not.toBeInTheDocument();
@@ -231,9 +233,25 @@ it("renders persisted run changes across remount and keeps admission and cleanup
   await expect
     .element(activeRow.getByRole("button", { name: "Cancel ingest" }))
     .not.toBeInTheDocument();
+  await expect.element(activeRow.getByRole("button", { name: "Re-ingest" })).toBeDisabled();
   await expect
     .element(activeRow.getByRole("button", { name: "Remove indexed content" }))
     .not.toBeInTheDocument();
+  for (const status of ["queued", "running"] as const) {
+    await act(() =>
+      registry.set(
+        state.snapshots.get(laptopId)!,
+        AsyncResult.success({
+          sources: [
+            { ...active, latestRun: { ...active.latestRun!, operation: "remove", status } },
+            queued,
+          ],
+          embeddingIdentity: null,
+        }),
+      ),
+    );
+    await expect.element(activeRow.getByRole("button", { name: "Re-ingest" })).toBeDisabled();
+  }
   const failed = source("/waiting", "failed");
   const failedRun = failed.latestRun!;
   const failedSource = {
