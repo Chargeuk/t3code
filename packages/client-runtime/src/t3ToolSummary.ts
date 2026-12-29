@@ -1383,27 +1383,47 @@ export function summarizeT3ToolCalls(
     case "knowledge-read": {
       const count = selected.length;
       label = done
-        ? resolve(msg`${plural({ count }, {
-            one: part`Used Knowledge ${{ count }} time`,
-            other: part`Used Knowledge ${{ count }} times`,
-          })}`)
-        : resolve(msg`${plural({ count }, {
-            one: part`Tried to use Knowledge ${{ count }} time`,
-            other: part`Tried to use Knowledge ${{ count }} times`,
-          })}`);
+        ? resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Used Knowledge ${{ count }} time`,
+                other: part`Used Knowledge ${{ count }} times`,
+              },
+            )}`,
+          )
+        : resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Tried to use Knowledge ${{ count }} time`,
+                other: part`Tried to use Knowledge ${{ count }} times`,
+              },
+            )}`,
+          );
       break;
     }
     case "knowledge-index": {
       const count = selected.length;
       label = done
-        ? resolve(msg`${plural({ count }, {
-            one: part`Requested indexing of ${{ count }} Knowledge source`,
-            other: part`Requested indexing of ${{ count }} Knowledge sources`,
-          })}`)
-        : resolve(msg`${plural({ count }, {
-            one: part`Tried to index ${{ count }} Knowledge source`,
-            other: part`Tried to index ${{ count }} Knowledge sources`,
-          })}`);
+        ? resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Requested indexing of ${{ count }} Knowledge source`,
+                other: part`Requested indexing of ${{ count }} Knowledge sources`,
+              },
+            )}`,
+          )
+        : resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Tried to index ${{ count }} Knowledge source`,
+                other: part`Tried to index ${{ count }} Knowledge sources`,
+              },
+            )}`,
+          );
       break;
     }
     case "thread-search": {

@@ -891,13 +891,13 @@ export function GeneralSettingsPanel() {
 
   return (
     <SettingsPageContainer>
-      <SettingsSection id="knowledge" title="Knowledge">
+      <SettingsSection id="knowledge" title={gt`Knowledge`}>
         <SettingsRow
-          title="Repository knowledge"
-          description="Manage repository indexing and embedding settings for each connected environment."
+          title={gt`Repository knowledge`}
+          description={gt`Manage repository indexing and embedding settings for each connected environment.`}
           control={
             <Button render={<Link to="/knowledge" />} size="sm" variant="outline">
-              Open Knowledge
+              <T>Open Knowledge</T>
             </Button>
           }
         />

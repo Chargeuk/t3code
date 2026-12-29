@@ -83,6 +83,7 @@ const make = Effect.gen(function* () {
   const environmentId = yield* (yield* ServerEnvironment.ServerEnvironmentIdentity)
     .getEnvironmentId;
   const random = yield* SecureRandom.SecureRandom;
+  const createChromaClient = yield* Chroma.ChromaClientFactory;
   const path = yield* Path.Path;
   const discoveryContext = yield* Effect.context<
     FileSystem.FileSystem | Path.Path | WorkspacePaths.WorkspacePaths | VcsProcess.VcsProcess
@@ -105,7 +106,12 @@ const make = Effect.gen(function* () {
     Discovery.findRepoRoot(root).pipe(Effect.provide(discoveryContext)),
   );
   const chromaFor = Effect.fn("RepositoryKnowledge.chroma")(function* (url: string) {
-    return Context.get(yield* Layer.build(Chroma.layer({ url, environmentId })), Chroma.Chroma);
+    return Context.get(
+      yield* Layer.build(Chroma.layer({ url, environmentId })).pipe(
+        Effect.provideService(Chroma.ChromaClientFactory, createChromaClient),
+      ),
+      Chroma.Chroma,
+    );
   });
   const embeddingConfig = Effect.fn("RepositoryKnowledge.embeddingConfig")(function* (
     value: KnowledgeConfig,

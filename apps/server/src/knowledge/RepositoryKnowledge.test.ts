@@ -4,7 +4,7 @@ import { assert, it } from "@effect/vitest";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { SecretProviderId } from "@t3tools/contracts/secretReference";
 import { SecretResolver } from "@t3tools/secret-provider-core/server/SecretResolver";
-import { ChromaNotFoundError, type Where } from "chromadb";
+import { ChromaNotFoundError, type ChromaClient, type Where } from "chromadb";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -17,7 +17,7 @@ import * as Queue from "effect/Queue";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
-import { ChildProcessSpawner } from "effect/process";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import { vi } from "vite-plus/test";
 
 import * as Knowledge from "@t3tools/contracts/knowledge";
@@ -26,6 +26,7 @@ import * as Sqlite from "../codeinfo/Sqlite.ts";
 import * as Settings from "../serverSettings.ts";
 import * as VcsProcess from "../vcs/VcsProcess.ts";
 import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
+import * as Chroma from "./Chroma.ts";
 import * as Repository from "./KnowledgeRepository.ts";
 import { RepositoryKnowledge } from "./RepositoryKnowledge.ts";
 import * as Live from "./RepositoryKnowledgeLive.ts";
@@ -39,7 +40,7 @@ type VectorRow = {
   metadata: Record<string, string | number>;
   embedding: number[];
 };
-const sdk = vi.hoisted(() => ({
+const sdk = {
   rows: new Map<string, VectorRow>(),
   urls: [] as string[],
   exists: false,
@@ -52,21 +53,7 @@ const sdk = vi.hoisted(() => ({
   getCollection: vi.fn(),
   getOrCreateCollection: vi.fn(),
   deleteCollection: vi.fn(),
-}));
-vi.mock("chromadb", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("chromadb")>();
-  return {
-    ...actual,
-    ChromaClient: class {
-      constructor(config: { host: string }) {
-        sdk.urls.push(config.host);
-      }
-      getCollection = sdk.getCollection;
-      getOrCreateCollection = sdk.getOrCreateCollection;
-      deleteCollection = sdk.deleteCollection;
-    },
-  };
-});
+};
 
 function matches(where: Where, metadata: VectorRow["metadata"]): boolean {
   if ("$and" in where && Array.isArray(where.$and))
@@ -191,6 +178,10 @@ function setup() {
   ).pipe(Layer.provide(Deterministic.layer));
   const secretReads: unknown[] = [];
   const dependencies = Layer.mergeAll(
+    Layer.succeed(Chroma.ChromaClientFactory, (config) => {
+      sdk.urls.push(config.host);
+      return sdk as unknown as ChromaClient;
+    }),
     Layer.succeed(ServerEnvironmentIdentity, {
       getEnvironmentId: Effect.succeed(EnvironmentId.make("test-env")),
     }),

@@ -14,7 +14,6 @@ import {
   OrchestratorMcpEnvironmentTarget,
   OrchestratorMcpFailure,
 } from "@t3tools/contracts/orchestratorMcp";
-import { KnowledgeNotFoundError } from "@t3tools/contracts/knowledge";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { ProviderInteractionMode, RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import * as Cause from "effect/Cause";
@@ -43,7 +42,10 @@ import * as McpHttpServer from "./McpHttpServer.ts";
 import * as McpInvocationContext from "./McpInvocationContext.ts";
 import * as McpToolAccess from "./McpToolAccess.ts";
 import * as KnowledgeMcpToolkit from "./KnowledgeMcpToolkit.ts";
-import * as RepositoryKnowledge from "../knowledge/RepositoryKnowledge.ts";
+import * as CodeinfoSqlite from "../codeinfo/Sqlite.ts";
+import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import * as RepositoryKnowledgeLive from "../knowledge/RepositoryKnowledgeLive.ts";
+import * as DeterministicEmbeddings from "../knowledge/embeddings/DeterministicEmbeddings.ts";
 import * as McpToolAccessTestkit from "./McpToolAccess.testkit.ts";
 
 const EPOCH = DateTime.makeUnsafe("2026-01-01T00:00:00.000Z");
@@ -430,7 +432,7 @@ const previewOnly = { ...fullAccess, capabilities: new Set(["preview"] as const)
 
 it.effect.each([
   ["t3_knowledge_retrieve", { sourceIds: ["source"], query: "query", limit: 1 }],
-  ["t3_knowledge_reingest", { target: { root: "/repository" } }],
+  ["t3_knowledge_reingest", { target: { sourceId: "source" } }],
   ["t3_knowledge_ast_symbols", { sourceId: "source" }],
   ["t3_knowledge_ast_definition", { sourceId: "source", selector: { name: "name" } }],
   ["t3_knowledge_ast_references", { sourceId: "source", selector: { name: "name" } }],
@@ -487,25 +489,18 @@ it.effect.each([
         KnowledgeMcpToolkit.layer,
       ).pipe(
         Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
-        Layer.provideMerge(makeSeededThreadsLayer()),
-        Layer.provideMerge(
-          Layer.mock(RepositoryKnowledge.RepositoryKnowledge)({
-            retrieve: () =>
-              Effect.fail(new KnowledgeNotFoundError({ entity: "source", id: "source" })),
-            admit: () =>
-              Effect.fail(new KnowledgeNotFoundError({ entity: "source", id: "source" })),
-            astListSymbols: () =>
-              Effect.fail(new KnowledgeNotFoundError({ entity: "source", id: "source" })),
-            astFindDefinition: () =>
-              Effect.fail(new KnowledgeNotFoundError({ entity: "source", id: "source" })),
-            astFindReferences: () =>
-              Effect.fail(new KnowledgeNotFoundError({ entity: "source", id: "source" })),
-            astCallGraph: () =>
-              Effect.fail(new KnowledgeNotFoundError({ entity: "source", id: "source" })),
-            astModuleImports: () =>
-              Effect.fail(new KnowledgeNotFoundError({ entity: "source", id: "source" })),
-          }),
+        Layer.provide(
+          RepositoryKnowledgeLive.layer.pipe(
+            Layer.provide(CodeinfoSqlite.layerMemory),
+            Layer.provide(DeterministicEmbeddings.layer),
+            Layer.provide(
+              Layer.succeed(ServerEnvironment.ServerEnvironmentIdentity, {
+                getEnvironmentId: Effect.succeed(here),
+              }),
+            ),
+          ),
         ),
+        Layer.provideMerge(makeSeededThreadsLayer()),
       ),
     ),
   ),

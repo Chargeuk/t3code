@@ -1,9 +1,8 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Descriptor containment and open flags are not exposed by FileSystem.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
-import * as NodeFSP from "node:fs/promises";
-import * as NodeOS from "node:os";
 
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
@@ -14,6 +13,8 @@ import * as VcsProcess from "../vcs/VcsProcess.ts";
 import { isWithinRoot } from "../workspace/KnownWorkspaces.ts";
 import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
 import type { KnowledgeDiscoveredFile, KnowledgeFileFilters } from "./types.ts";
+
+const NodeFSP = NodeFS.promises;
 
 const defaultFileFilters: KnowledgeFileFilters = {
   includes: [
@@ -74,9 +75,6 @@ export type DeltaPlan = {
   readonly deleted: ReadonlyArray<IndexedFile>;
 };
 
-// oxlint-disable-next-line t3code/no-global-process-runtime -- Descriptor path support is an OS property.
-const isLinux = () => NodeOS.platform() === "linux";
-
 const matchesExclude = (relPath: string, excludes: ReadonlyArray<string>) => {
   const segments = relPath.split("/");
   const base = segments.at(-1) ?? "";
@@ -131,7 +129,8 @@ export const discoverFiles = Effect.fn("Knowledge.discoverFiles")(function* (
   const path = yield* Path.Path;
   const vcs = yield* VcsProcess.VcsProcess;
   const root = yield* findRepoRoot(startPath);
-  if (isLinux())
+  const isLinux = (yield* HostProcess.Platform) === "linux";
+  if (isLinux)
     yield* Effect.tryPromise({
       try: async () => {
         await NodeFSP.realpath("/proc/self/fd");
@@ -228,13 +227,14 @@ const withGuardedFile = Effect.fn("Knowledge.withGuardedFile")(function* <A>(
   root: string,
   absPath: string,
   identity: ReadableDiscoveredFile["identity"] | undefined,
-  read: (handle: NodeFSP.FileHandle, stat: NodeFS.BigIntStats) => Promise<A>,
+  read: (handle: NodeFS.promises.FileHandle, stat: NodeFS.BigIntStats) => Promise<A>,
 ) {
   const path = yield* Path.Path;
+  const isLinux = (yield* HostProcess.Platform) === "linux";
   return yield* Effect.tryPromise({
     try: async () => {
       if (!isWithinRoot(path, absPath, root)) throw new Error("File is outside the root");
-      const before = isLinux() ? undefined : await NodeFSP.lstat(absPath, { bigint: true });
+      const before = isLinux ? undefined : await NodeFSP.lstat(absPath, { bigint: true });
       if (
         before &&
         (!before.isFile() || before.ino === 0n || (await NodeFSP.realpath(absPath)) !== absPath)
@@ -255,7 +255,7 @@ const withGuardedFile = Effect.fn("Knowledge.withGuardedFile")(function* <A>(
           (identity &&
             (String(stat.dev) !== identity.device || String(stat.ino) !== identity.inode)) ||
           (before && (stat.dev !== before.dev || stat.ino !== before.ino)) ||
-          (isLinux() && (await NodeFSP.realpath(`/proc/self/fd/${handle.fd}`)) !== absPath)
+          (isLinux && (await NodeFSP.realpath(`/proc/self/fd/${handle.fd}`)) !== absPath)
         ) {
           throw new Error("File identity could not be validated");
         }

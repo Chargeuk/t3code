@@ -471,13 +471,28 @@ const T3_MCP_TOOL_DEFINITIONS = {
     "thread-create",
   ),
   t3_knowledge_list: tool(["List", "Listing", "Listed", "Knowledge sources"], "knowledge-read"),
-  t3_knowledge_resolve: tool(["Resolve", "Resolving", "Resolved", "a Knowledge source"], "knowledge-read"),
+  t3_knowledge_resolve: tool(
+    ["Resolve", "Resolving", "Resolved", "a Knowledge source"],
+    "knowledge-read",
+  ),
   t3_knowledge_retrieve: tool(["Search", "Searching", "Searched", "Knowledge"], "knowledge-read"),
-  t3_knowledge_reingest: tool(["Index", "Indexing", "Requested indexing of", "a Knowledge source"], "knowledge-index"),
-  t3_knowledge_wait: tool(["Wait", "Waiting", "Waited", "for Knowledge indexing"], "knowledge-read"),
+  t3_knowledge_reingest: tool(
+    ["Index", "Indexing", "Requested indexing of", "a Knowledge source"],
+    "knowledge-index",
+  ),
+  t3_knowledge_wait: tool(
+    ["Wait", "Waiting", "Waited", "for Knowledge indexing"],
+    "knowledge-read",
+  ),
   t3_knowledge_ast_symbols: tool(["List", "Listing", "Listed", "source symbols"], "knowledge-read"),
-  t3_knowledge_ast_definition: tool(["Find", "Finding", "Found", "a source definition"], "knowledge-read"),
-  t3_knowledge_ast_references: tool(["Find", "Finding", "Found", "source references"], "knowledge-read"),
+  t3_knowledge_ast_definition: tool(
+    ["Find", "Finding", "Found", "a source definition"],
+    "knowledge-read",
+  ),
+  t3_knowledge_ast_references: tool(
+    ["Find", "Finding", "Found", "source references"],
+    "knowledge-read",
+  ),
   t3_knowledge_ast_calls: tool(["Read", "Reading", "Read", "source call edges"], "knowledge-read"),
   t3_knowledge_ast_imports: tool(["Read", "Reading", "Read", "source imports"], "knowledge-read"),
   t3_project_list: tool(["List", "Listing", "Listed", "projects"], "project-list"),

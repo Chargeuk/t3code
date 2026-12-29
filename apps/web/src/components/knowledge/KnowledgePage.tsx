@@ -2,6 +2,7 @@ import { useAtomValue } from "@effect/atom-react";
 import { isAtomCommandInterrupted } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { KnowledgeRunSummary, KnowledgeSourceSummary } from "@t3tools/contracts/knowledge";
+import { T, Var, useGT, useMessages } from "gt-react";
 import { useState } from "react";
 
 import { useEnvironment, useEnvironments, usePrimaryEnvironmentId } from "../../state/environments";
@@ -17,6 +18,7 @@ import { KnowledgeSettings } from "./KnowledgeSettings";
 import { KnowledgeSourceForm } from "./KnowledgeSourceForm";
 
 export function KnowledgePage() {
+  const gt = useGT();
   const { environments, isReady } = useEnvironments();
   const primaryId = usePrimaryEnvironmentId();
   const [selectedId, setSelectedId] = useState<EnvironmentId | null>(null);
@@ -31,8 +33,12 @@ export function KnowledgePage() {
       <WorkspacePageContainer>
         <header className="flex flex-wrap items-center justify-between gap-4">
           <div>
-            <h1 className="text-xl font-semibold">Knowledge</h1>
-            <p className="text-sm text-muted-foreground">Index repositories on an environment.</p>
+            <h1 className="text-xl font-semibold">
+              <T>Knowledge</T>
+            </h1>
+            <p className="text-sm text-muted-foreground">
+              <T>Index repositories on an environment.</T>
+            </p>
           </div>
           {environmentId !== null ? (
             <div className="w-64 max-w-full">
@@ -43,7 +49,7 @@ export function KnowledgePage() {
                   if (next) setSelectedId(next.environmentId);
                 }}
               >
-                <SelectTrigger aria-label="Knowledge environment">
+                <SelectTrigger aria-label={gt`Knowledge environment`}>
                   <SelectValue />
                 </SelectTrigger>
                 <SelectPopup>
@@ -61,7 +67,9 @@ export function KnowledgePage() {
           <KnowledgeEnvironmentPage key={environmentId} environmentId={environmentId} />
         ) : (
           <p role="status">
-            {isReady ? "Connect an environment to index repositories." : "Loading environments…"}
+            {isReady
+              ? gt`Connect an environment to index repositories.`
+              : gt`Loading environments…`}
           </p>
         )}
       </WorkspacePageContainer>
@@ -70,6 +78,7 @@ export function KnowledgePage() {
 }
 
 function KnowledgeEnvironmentPage({ environmentId }: { readonly environmentId: EnvironmentId }) {
+  const gt = useGT();
   const environment = useEnvironment(environmentId);
   const connected =
     environment?.connection.phase === "connected" && environment.serverConfig !== null;
@@ -82,32 +91,39 @@ function KnowledgeEnvironmentPage({ environmentId }: { readonly environmentId: E
     <>
       <KnowledgeSourceForm environmentId={environmentId} disabled={!connected} />
       {!connected ? (
-        <p role="status">Reconnect {environment?.label ?? "this environment"} to view Knowledge.</p>
+        <p role="status">
+          {environment?.label
+            ? gt`Reconnect ${{ label: environment.label }} to view Knowledge.`
+            : gt`Reconnect this environment to view Knowledge.`}
+        </p>
       ) : query.error ? (
         <div className="space-y-2">
           <p role="alert" className="text-sm text-destructive">
             {query.error}
           </p>
           <Button variant="outline" size="sm" onClick={query.refresh}>
-            Reload Knowledge
+            <T>Reload Knowledge</T>
           </Button>
         </div>
       ) : snapshot === null ? (
-        <p role="status">Loading Knowledge…</p>
+        <p role="status">
+          <T>Loading Knowledge…</T>
+        </p>
       ) : (
         <>
           {snapshot.embeddingIdentity ? (
             <p className="text-sm text-muted-foreground">
-              Indexed with {snapshot.embeddingIdentity.selection.provider} /{" "}
-              {snapshot.embeddingIdentity.selection.model}
-              {" · "}
-              {snapshot.embeddingIdentity.dimensions} dimensions. Remove indexed content from all
-              sources before changing the embedding model.
+              <T>
+                Indexed with <Var>{snapshot.embeddingIdentity.selection.provider}</Var> /{" "}
+                <Var>{snapshot.embeddingIdentity.selection.model}</Var> ·{" "}
+                <Var>{snapshot.embeddingIdentity.dimensions}</Var> dimensions. Remove indexed
+                content from all sources before changing the embedding model.
+              </T>
             </p>
           ) : null}
           {snapshot.sources.length === 0 ? (
             <p role="status" className="text-sm text-muted-foreground">
-              No Knowledge sources yet.
+              <T>No Knowledge sources yet.</T>
             </p>
           ) : (
             <div className="space-y-4">
@@ -134,6 +150,8 @@ function KnowledgeSourceRow({
   readonly environmentId: EnvironmentId;
   readonly source: KnowledgeSourceSummary;
 }) {
+  const gt = useGT();
+  const m = useMessages();
   const canAdmit = useAtomValue(knowledgeEnvironment.knowledgeAdmit.permissionAtom(environmentId));
   const canCancel = useAtomValue(
     knowledgeEnvironment.knowledgeCancel.permissionAtom(environmentId),
@@ -164,7 +182,7 @@ function KnowledgeSourceRow({
           : await remove({ environmentId, input: { sourceId: source.sourceId } });
     setBusy(false);
     if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
-      setError(formatEnvironmentQueryError(result.cause));
+      setError(formatEnvironmentQueryError(result.cause, m));
     }
   };
 
@@ -174,7 +192,9 @@ function KnowledgeSourceRow({
         <div className="min-w-0 space-y-1">
           <h2 className="break-all font-mono text-sm font-medium">{source.root}</h2>
           <p className="text-xs text-muted-foreground">
-            {source.fileCount} indexed files · {source.chunkCount} chunks
+            <T>
+              <Var>{source.fileCount}</Var> indexed files · <Var>{source.chunkCount}</Var> chunks
+            </T>
           </p>
         </div>
         {run ? (
@@ -184,14 +204,17 @@ function KnowledgeSourceRow({
       {run ? (
         <KnowledgeRunProgress run={run} />
       ) : (
-        <p className="text-sm text-muted-foreground">Not indexed.</p>
+        <p className="text-sm text-muted-foreground">
+          <T>Not indexed.</T>
+        </p>
       )}
       {source.astCoverage ? (
         <p className="text-xs text-muted-foreground">
-          AST: {source.astCoverage.supportedFileCount} supported ·{" "}
-          {source.astCoverage.skippedFileCount} skipped
-          {" · "}
-          {source.astCoverage.failedFileCount} failed
+          <T>
+            AST: <Var>{source.astCoverage.supportedFileCount}</Var> supported ·{" "}
+            <Var>{source.astCoverage.skippedFileCount}</Var> skipped ·{" "}
+            <Var>{source.astCoverage.failedFileCount}</Var> failed
+          </T>
         </p>
       ) : null}
       {error ? (
@@ -206,7 +229,7 @@ function KnowledgeSourceRow({
           disabled={busy || !canAdmit || ingestBlocked}
           onClick={() => void act("admit")}
         >
-          {source.indexedAt === null ? "Ingest" : "Re-ingest"}
+          {source.indexedAt === null ? gt`Ingest` : gt`Re-ingest`}
         </Button>
         {active ? (
           <Button
@@ -215,7 +238,7 @@ function KnowledgeSourceRow({
             disabled={busy || !canCancel}
             onClick={() => void act("cancel")}
           >
-            Cancel ingest
+            <T>Cancel ingest</T>
           </Button>
         ) : null}
         {!unsettled ? (
@@ -225,7 +248,7 @@ function KnowledgeSourceRow({
             disabled={busy || !canRemove}
             onClick={() => void act("remove")}
           >
-            Remove indexed content
+            <T>Remove indexed content</T>
           </Button>
         ) : null}
       </div>
@@ -234,25 +257,35 @@ function KnowledgeSourceRow({
 }
 
 function KnowledgeRunProgress({ run }: { readonly run: KnowledgeRunSummary }) {
+  const gt = useGT();
   return (
     <div className="space-y-1 text-sm">
       <p role="status">
-        {run.operation === "remove" ? "Remove indexed content" : "Ingest"}
-        {run.status === "queued" ? ` · Queue position ${run.queuePosition ?? "pending"}` : ""}
+        {run.operation === "remove" ? gt`Remove indexed content` : gt`Ingest`}
+        {run.status === "queued"
+          ? run.queuePosition === null
+            ? gt` · Queue position pending`
+            : gt` · Queue position ${{ position: run.queuePosition }}`
+          : ""}
         {run.stage ? ` · ${run.stage}` : ""}
       </p>
       {run.currentFile ? <p className="break-all font-mono text-xs">{run.currentFile}</p> : null}
       <p className="text-xs text-muted-foreground">
-        {run.counts.processedFiles} / {run.counts.discoveredFiles} files processed
-        {" · "}
-        {run.counts.addedFiles} added · {run.counts.changedFiles} changed
-        {" · "}
-        {run.counts.deletedFiles} deleted · {run.counts.unchangedFiles} unchanged
-        {" · "}
-        {run.counts.embeddedChunks} / {run.counts.chunks} chunks embedded
+        <T>
+          <Var>{run.counts.processedFiles}</Var> / <Var>{run.counts.discoveredFiles}</Var> files
+          processed · <Var>{run.counts.addedFiles}</Var> added ·{" "}
+          <Var>{run.counts.changedFiles}</Var> changed · <Var>{run.counts.deletedFiles}</Var>{" "}
+          deleted · <Var>{run.counts.unchangedFiles}</Var> unchanged ·{" "}
+          <Var>{run.counts.embeddedChunks}</Var> / <Var>{run.counts.chunks}</Var> chunks embedded
+        </T>
       </p>
       <p className="text-xs text-muted-foreground">
-        Updated <time dateTime={run.updatedAt}>{run.updatedAt}</time>
+        <T>
+          Updated{" "}
+          <time dateTime={run.updatedAt}>
+            <Var>{run.updatedAt}</Var>
+          </time>
+        </T>
       </p>
       {run.error ? (
         <p role="alert" className="text-sm text-destructive">

@@ -1,8 +1,7 @@
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- Stable symbol IDs use synchronous SHA-256 in the pure record builder.
 import * as NodeCrypto from "node:crypto";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- Native query assets load through the Promise boundary wrapped by Effect.tryPromise.
-import * as NodeFSP from "node:fs/promises";
-// oxlint-disable-next-line effecttsgo/node-builtin-import -- Native parser packages require their CommonJS entry points.
+import * as NodeFS from "node:fs";
 import * as NodeModule from "node:module";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- Native package asset paths and extension detection stay synchronous in the parser boundary.
 import * as NodePath from "node:path";
@@ -106,7 +105,7 @@ async function readPackageQuery(packageName: string, name: string) {
 }
 
 async function readQueryFile(file: string | URL) {
-  const source = await NodeFSP.readFile(file, "utf8");
+  const source = await NodeFS.promises.readFile(file, "utf8");
   if (!source.trim()) throw new Error("Tree-sitter query asset is empty");
   return sanitizeQuery(source);
 }

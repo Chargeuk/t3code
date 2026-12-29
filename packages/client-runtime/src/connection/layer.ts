@@ -1,4 +1,5 @@
 import type { RelayEnvironmentStatusResponse } from "@t3tools/contracts/relay";
+import type * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -183,18 +184,24 @@ const adoptDiscoveredEnvironments = Effect.fn("connection.adoptDiscoveredEnviron
 export type ConnectionLayerOptions = RpcSession.RpcSessionOptions &
   RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorizationOptions & {
     readonly routeOrder?: ConnectionDriver.RouteOrder;
+    readonly driver?: Context.Service.Shape<typeof ConnectionDriver.ConnectionDriver>;
   };
 
 export function layerWithOptions(options: ConnectionLayerOptions) {
-  const layerDriver = ConnectionDriver.layer.pipe(
-    Layer.provide(
-      Layer.mergeAll(
-        ConnectionResolver.layer,
-        RpcSession.layer(options),
-        Layer.succeed(ConnectionDriver.ConnectionRouteOrder, options.routeOrder ?? "responsive"),
-      ),
-    ),
-  );
+  const layerDriver = options.driver
+    ? Layer.succeed(ConnectionDriver.ConnectionDriver, options.driver)
+    : ConnectionDriver.layer.pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            ConnectionResolver.layer,
+            RpcSession.layer(options),
+            Layer.succeed(
+              ConnectionDriver.ConnectionRouteOrder,
+              options.routeOrder ?? "responsive",
+            ),
+          ),
+        ),
+      );
   const layerRegistry = EnvironmentRegistry.layer.pipe(Layer.provide(layerDriver));
   const layerOnboarding = ConnectionOnboarding.layer.pipe(Layer.provide(layerRegistry));
   const layerDiscovery = Layer.effect(

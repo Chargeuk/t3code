@@ -33,7 +33,9 @@ import * as GitWorkflowService from "../git/GitWorkflowService.ts";
 import * as IssueService from "../issue/IssueService.ts";
 import * as IssueTrackerConnections from "../issue/IssueTrackerConnections.ts";
 import * as IssueTrackerRegistry from "../issue/IssueTrackerRegistry.ts";
-import * as RepositoryKnowledge from "../knowledge/RepositoryKnowledge.ts";
+import * as CodeinfoSqlite from "../codeinfo/Sqlite.ts";
+import * as RepositoryKnowledgeLive from "../knowledge/RepositoryKnowledgeLive.ts";
+import * as DeterministicEmbeddings from "../knowledge/embeddings/DeterministicEmbeddings.ts";
 import * as LaunchNotices from "../mcp/LaunchNotices.ts";
 import * as McpHttpServer from "../mcp/McpHttpServer.ts";
 import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
@@ -183,7 +185,6 @@ const layerRoot = Layer.mergeAll(
   McpSessionRegistryTestkit.layer,
   NativeTelemetryClient.layerTest(),
   layerCloudManagedEndpointRuntime,
-  Layer.mock(RepositoryKnowledge.RepositoryKnowledge)({}),
   Layer.succeed(WorkflowForge.WorkflowForge, WorkflowForge.unavailable),
 );
 
@@ -314,6 +315,12 @@ const layerPeersAndHandoff = Layer.mergeAll(
 const layerAdvertisedTools = McpHttpServer.layerTools.pipe(
   Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
   Layer.provide(PullRequestSyncReactor.layer),
+  Layer.provide(
+    RepositoryKnowledgeLive.layer.pipe(
+      Layer.provide(CodeinfoSqlite.layerMemory),
+      Layer.provide(DeterministicEmbeddings.layer),
+    ),
+  ),
   Layer.provide(layerPeersAndHandoff),
 );
 

@@ -1,14 +1,15 @@
 import { assert, it } from "@effect/vitest";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import { ChromaNotFoundError } from "chromadb";
+import { ChromaNotFoundError, type ChromaClient } from "chromadb";
 import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
 import * as Result from "effect/Result";
 import { vi } from "vite-plus/test";
 
 import * as Knowledge from "@t3tools/contracts/knowledge";
 import * as Chroma from "./Chroma.ts";
 
-const sdk = vi.hoisted(() => {
+const sdk = (() => {
   const collection = {
     get: vi.fn(),
     upsert: vi.fn(),
@@ -22,18 +23,13 @@ const sdk = vi.hoisted(() => {
     deleteCollection: vi.fn(),
   };
   return { collection, client };
-});
-vi.mock("chromadb", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("chromadb")>();
-  return {
-    ...actual,
-    ChromaClient: class {
-      getCollection = sdk.client.getCollection;
-      getOrCreateCollection = sdk.client.getOrCreateCollection;
-      deleteCollection = sdk.client.deleteCollection;
-    },
-  };
-});
+})();
+const testLayer = (config: Parameters<typeof Chroma.layer>[0]) =>
+  Chroma.layer(config).pipe(
+    Layer.provide(
+      Layer.succeed(Chroma.ChromaClientFactory, () => sdk.client as unknown as ChromaClient),
+    ),
+  );
 
 function setup() {
   for (const mock of [...Object.values(sdk.collection), ...Object.values(sdk.client)])
@@ -44,7 +40,7 @@ function setup() {
   sdk.collection.delete.mockResolvedValue(undefined);
   sdk.collection.upsert.mockResolvedValue(undefined);
   sdk.collection.count.mockResolvedValue(0);
-  return Chroma.layer({ url: "http://chroma:8000", environmentId: EnvironmentId.make("test-env") });
+  return testLayer({ url: "http://chroma:8000", environmentId: EnvironmentId.make("test-env") });
 }
 
 const sourceId = Knowledge.KnowledgeSourceId.make("source-a");
@@ -263,12 +259,12 @@ it.effect("keeps removal and restart reads within each environment's vector spac
     environmentId: EnvironmentId.make("22222222-2222-4222-8222-222222222222"),
   };
   return Effect.gen(function* () {
-    const a = yield* Chroma.Chroma.pipe(Effect.provide(Chroma.layer(configA)));
-    const b = yield* Chroma.Chroma.pipe(Effect.provide(Chroma.layer(configB)));
+    const a = yield* Chroma.Chroma.pipe(Effect.provide(testLayer(configA)));
+    const b = yield* Chroma.Chroma.pipe(Effect.provide(testLayer(configB)));
     const second = { ...chunk, sourceId: sourceB, chunkId: "chunk-b" };
     yield* a.upsert([{ chunk, vector: [1, 2] }]);
     yield* b.upsert([{ chunk: second, vector: [3, 4] }]);
-    const restartedA = yield* Chroma.Chroma.pipe(Effect.provide(Chroma.layer(configA)));
+    const restartedA = yield* Chroma.Chroma.pipe(Effect.provide(testLayer(configA)));
     assert.deepEqual(yield* restartedA.get({ sourceIds: [sourceId] }), [chunk]);
     assert.equal(yield* restartedA.removeSource(sourceId), "deleted");
     assert.equal(yield* restartedA.count(sourceId), 0);

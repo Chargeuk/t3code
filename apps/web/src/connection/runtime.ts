@@ -1,5 +1,9 @@
 import * as ClientState from "@t3tools/client-runtime/state/client-state";
-import { Connection, type ConnectionTarget } from "@t3tools/client-runtime/connection";
+import {
+  Connection,
+  type ConnectionDriver,
+  type ConnectionTarget,
+} from "@t3tools/client-runtime/connection";
 import { ClientCapabilities } from "@t3tools/client-runtime/platform";
 import type { ServerConfigSubscriptionOptions } from "@t3tools/client-runtime/state/server";
 import { ShellSnapshotLoader } from "@t3tools/client-runtime/state/shell";
@@ -8,6 +12,7 @@ import {
   ThreadHistoryController,
 } from "@t3tools/client-runtime/state/threads";
 import { PullRequestDiffLoader } from "@t3tools/client-runtime/state/pull-requests";
+import type * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Atom from "effect/reactivity/Atom";
@@ -58,41 +63,49 @@ type ConnectionLayerSource =
   | typeof BackgroundActivityReporter.layerObserver
   | typeof BackgroundActivityReporter.layer;
 
-const layerProvidedClientConnection = layerClientState.pipe(
-  Layer.provideMerge(layerSnapshotLoader),
-  Layer.provideMerge(
-    Connection.layerWithOptions({
-      ...WEB_SERVER_CONFIG_SUBSCRIPTION_OPTIONS,
-      pingInterval: "10 seconds",
-    }),
-  ),
-  Layer.provideMerge(
-    Layer.mergeAll(
-      Runtime.layer,
-      layerProvidedConnectionPlatform,
-      BackgroundActivityReporter.layerObserver,
-    ),
-  ),
-);
+export const connectionDriverAtom = Atom.make<
+  Context.Service.Shape<typeof ConnectionDriver> | undefined
+>(undefined).pipe(Atom.keepAlive);
 
-const layerConnection = BackgroundActivityReporter.layer.pipe(
-  Layer.provideMerge(layerProvidedClientConnection),
-);
+const makeLayerConnection = (
+  driver: Context.Service.Shape<typeof ConnectionDriver> | undefined,
+) => {
+  const layerProvidedClientConnection = layerClientState.pipe(
+    Layer.provideMerge(layerSnapshotLoader),
+    Layer.provideMerge(
+      Connection.layerWithOptions({
+        ...WEB_SERVER_CONFIG_SUBSCRIPTION_OPTIONS,
+        pingInterval: "10 seconds",
+        ...(driver === undefined ? {} : { driver }),
+      }),
+    ),
+    Layer.provideMerge(
+      Layer.mergeAll(
+        Runtime.layer,
+        layerProvidedConnectionPlatform,
+        BackgroundActivityReporter.layerObserver,
+      ),
+    ),
+  );
+
+  return BackgroundActivityReporter.layer.pipe(Layer.provideMerge(layerProvidedClientConnection));
+};
 
 /**
  * A guest has no session here. Building the connection would open the page origin's environment
  * with whatever cookie this browser holds, plus every environment saved in it, so on the guest
  * page the runtime fails to build and every atom on it keeps its empty value.
  */
-const layerForPage = Layer.unwrap(
-  Effect.suspend((): Effect.Effect<typeof layerConnection> =>
-    isGuestPage()
-      ? Effect.die(new Error("The guest page has no environment connection."))
-      : Effect.succeed(layerConnection),
-  ),
-);
+const layerForPage = (driver: Context.Service.Shape<typeof ConnectionDriver> | undefined) =>
+  Layer.unwrap(
+    Effect.suspend((): Effect.Effect<ReturnType<typeof makeLayerConnection>> =>
+      isGuestPage()
+        ? Effect.die(new Error("The guest page has no environment connection."))
+        : Effect.succeed(makeLayerConnection(driver)),
+    ),
+  );
 
 export const connectionAtomRuntime: Atom.AtomRuntime<
   Layer.Success<ConnectionLayerSource>,
   Layer.Error<ConnectionLayerSource>
-> = Atom.runtime(layerForPage);
+> = Atom.runtime((get) => layerForPage(get(connectionDriverAtom)));

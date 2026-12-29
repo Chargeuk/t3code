@@ -1,15 +1,15 @@
-// oxlint-disable effecttsgo/node-builtin-import -- Mock file identities for portable descriptor validation.
-import * as NodeFSP from "node:fs/promises";
-import * as NodeOS from "node:os";
+// oxlint-disable effecttsgo/node-builtin-import -- Spy on file identities for portable descriptor validation.
+import * as NodeFS from "node:fs";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
 import { VcsProcessOutputLimitError } from "@t3tools/contracts/vcs";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
-import { ChildProcessSpawner } from "effect/process";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import { vi } from "vite-plus/test";
 
 import * as VcsProcess from "../vcs/VcsProcess.ts";
@@ -21,15 +21,6 @@ import {
   hashFile,
   readDiscoveredFile,
 } from "./discovery.ts";
-
-vi.mock("node:fs/promises", async (importOriginal) => {
-  const actual = await importOriginal<typeof NodeFSP>();
-  return { ...actual, lstat: vi.fn(actual.lstat) };
-});
-vi.mock("node:os", async (importOriginal) => {
-  const actual = await importOriginal<typeof NodeOS>();
-  return { ...actual, platform: vi.fn(actual.platform) };
-});
 
 const layerTest = Layer.mergeAll(WorkspacePaths.layer, VcsProcess.layer).pipe(
   Layer.provideMerge(NodeServices.layer),
@@ -300,27 +291,18 @@ describe("Knowledge discovery", () => {
         const fs = yield* FileSystem.FileSystem;
         const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-knowledge-portable-" });
         yield* write(root, "hello.txt", "hello");
-        vi.mocked(NodeOS.platform).mockReturnValue("darwin");
-        try {
-          const found = yield* discoverFiles(root);
-          const file = found.files[0]!;
-          expect(new TextDecoder().decode(yield* readDiscoveredFile(found.root, file))).toBe(
-            "hello",
-          );
-          const lstat = vi.mocked(NodeFSP.lstat);
-          lstat.mockImplementationOnce((async (...args: Parameters<typeof NodeFSP.lstat>) => {
-            const actual = await vi.importActual<typeof NodeFSP>("node:fs/promises");
-            const stat = await actual.lstat(...args);
-            return Object.assign(Object.create(stat), { ino: 0n });
-          }) as typeof NodeFSP.lstat);
-          expect((yield* hashFile(found.root, file).pipe(Effect.flip)).code).toBe(
-            "file_read_failed",
-          );
-        } finally {
-          vi.mocked(NodeOS.platform).mockReset();
-          vi.mocked(NodeFSP.lstat).mockReset();
-        }
+        const found = yield* discoverFiles(root);
+        const file = found.files[0]!;
+        expect(new TextDecoder().decode(yield* readDiscoveredFile(found.root, file))).toBe("hello");
+        const actualLstat = NodeFS.promises.lstat;
+        using lstat = vi.spyOn(NodeFS.promises, "lstat");
+        lstat.mockImplementationOnce((async (...args: Parameters<typeof NodeFS.promises.lstat>) => {
+          const stat = await actualLstat(...args);
+          return Object.assign(Object.create(stat), { ino: 0n });
+        }) as typeof NodeFS.promises.lstat);
+        expect((yield* hashFile(found.root, file).pipe(Effect.flip)).code).toBe("file_read_failed");
       }).pipe(
+        Effect.provideService(HostProcess.Platform, "darwin"),
         Effect.provideService(VcsProcess.VcsProcess, noGit),
         Effect.provide(layerTest),
         Effect.scoped,

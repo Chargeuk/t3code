@@ -1,7 +1,7 @@
 // An in-process environment for app render scenarios: a fetch stub for its HTTP API and a
 // session that answers the shell, thread and config subscriptions from fixtures. Other RPCs
 // stay pending so nothing retries on timers. Everything above the wire is the app's own.
-import { AuthStandardClientScopes } from "@t3tools/contracts/auth";
+import { AuthStandardClientScopes, type AuthEnvironmentScope } from "@t3tools/contracts/auth";
 import {
   EnvironmentId,
   MessageId,
@@ -35,6 +35,7 @@ import {
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { WS_METHODS, WsRpcGroup } from "@t3tools/contracts/rpc";
 import { ServerConfig } from "@t3tools/contracts/server";
+import type { ServerSettings } from "@t3tools/contracts/settings";
 import type { TerminalMetadataStreamEvent } from "@t3tools/contracts/terminal";
 import type {
   ConnectionAttemptError,
@@ -145,11 +146,21 @@ const makeServerConfig = (
   keybindings: DEFAULT_RESOLVED_KEYBINDINGS,
 });
 let baseServerConfig = makeServerConfig([CODEX_PROVIDER]);
+const settingsByEnvironment = new Map<EnvironmentId, ServerSettings>();
+const targetsByEnvironment = new Map<EnvironmentId, string>();
+let scopes: readonly AuthEnvironmentScope[] = AuthStandardClientScopes;
+let environmentInstalled = false;
 // A server only leaves threads out of the shell when it serves their families.
-const serverConfig = (): ServerConfig =>
-  threads.some((thread) => thread.olderSettled)
-    ? { ...baseServerConfig, shellThreadFamilies: true }
-    : baseServerConfig;
+const serverConfig = (environmentId = ENVIRONMENT_ID): ServerConfig => ({
+  ...baseServerConfig,
+  environment: {
+    ...baseServerConfig.environment,
+    environmentId,
+    label: targetsByEnvironment.get(environmentId) ?? baseServerConfig.environment.label,
+  },
+  settings: settingsByEnvironment.get(environmentId) ?? baseServerConfig.settings,
+  ...(threads.some((thread) => thread.olderSettled) ? { shellThreadFamilies: true } : {}),
+});
 
 const project: OrchestrationProjectShell = {
   id: PROJECT_ID,
@@ -418,10 +429,10 @@ let pendingDispatches: Array<{
   readonly reply: Deferred.Deferred<never, OrchestrationV2DispatchCommandError>;
 }> = [];
 let sequence = 1;
-const configSnapshot = () => ({
+const configSnapshot = (environmentId: EnvironmentId) => ({
   version: 1 as const,
   type: "snapshot" as const,
-  config: serverConfig(),
+  config: serverConfig(environmentId),
 });
 const shellSnapshot = (): OrchestrationV2ShellStreamItem => ({
   kind: "snapshot",
@@ -434,18 +445,18 @@ const shellSnapshot = (): OrchestrationV2ShellStreamItem => ({
   },
 });
 const publishSnapshots = () => {
-  for (const subscriber of configSubscribers) {
-    Effect.runSync(Queue.offer(subscriber, configSnapshot()));
+  for (const [subscriber, environmentId] of configSubscribers) {
+    Effect.runSync(Queue.offer(subscriber, configSnapshot(environmentId)));
   }
   if (shellSubscriber !== null) {
     sequence += 1;
     Effect.runSync(Queue.offerAll(shellSubscriber, [shellSnapshot(), { kind: "synchronized" }]));
   }
 };
-const configSubscribers = new Set<Queue.Queue<ReturnType<typeof configSnapshot>>>();
-const subscribeConfig = () =>
-  subscribe([configSnapshot()], (queue) => {
-    configSubscribers.add(queue);
+const configSubscribers = new Map<Queue.Queue<ReturnType<typeof configSnapshot>>, EnvironmentId>();
+const subscribeConfig = (environmentId: EnvironmentId) =>
+  subscribe([configSnapshot(environmentId)], (queue) => {
+    configSubscribers.set(queue, environmentId);
     return () => {
       configSubscribers.delete(queue);
     };
@@ -549,7 +560,7 @@ const handlers: Record<string, RpcHandler> = {
         if (vcsStatusSubscriber === queue) vcsStatusSubscriber = null;
       };
     }),
-  [WS_METHODS.subscribeServerConfig]: subscribeConfig,
+  [WS_METHODS.subscribeServerConfig]: (_input, environmentId) => subscribeConfig(environmentId),
 };
 
 // Unanswered calls stay pending, like a server that has not replied yet.
@@ -563,15 +574,17 @@ const clientOf = (environmentId: EnvironmentId) =>
     },
   }) as unknown as WsRpcProtocolClient;
 
-const session: Omit<EnvironmentConnectionLease["session"], "client"> = {
-  initialConfig: Effect.sync(serverConfig),
-  subscribeServerConfig: subscribeConfig,
+const session = (
+  environmentId: EnvironmentId,
+): Omit<EnvironmentConnectionLease["session"], "client"> => ({
+  initialConfig: Effect.sync(() => serverConfig(environmentId)),
+  subscribeServerConfig: () => subscribeConfig(environmentId),
   ready: Effect.void,
   probe: Effect.void,
   inboundFrames: Effect.succeed(0),
   awaitingReply: Effect.succeed(false),
   closed: Effect.never,
-};
+});
 
 /**
  * Stands in for client-runtime's ConnectionDriver: every connection opens the session above, so
@@ -583,24 +596,43 @@ export const fakeDriver = {
     entry: ConnectionCatalogEntry,
   ): Effect.Effect<EnvironmentConnectionLease, ConnectionAttemptError, Scope.Scope> =>
     // Like the real driver, a connection is not up until its session is ready.
-    session.ready.pipe(
-      Effect.as({
-        prepared: {
-          environmentId: entry.target.environmentId,
-          label: entry.target.label,
-          httpBaseUrl: window.location.origin,
-          socketUrl: window.location.origin.replace(/^http/, "ws"),
-          httpAuthorization: null,
-          target: entry.target,
-        },
-        session: { ...session, client: clientOf(entry.target.environmentId) },
-        refusedRouteIds: [],
-      }),
+    Effect.sync(() => {
+      targetsByEnvironment.set(entry.target.environmentId, entry.target.label);
+      return session(entry.target.environmentId);
+    }).pipe(
+      Effect.flatMap((currentSession) =>
+        currentSession.ready.pipe(
+          Effect.as({
+            prepared: {
+              environmentId: entry.target.environmentId,
+              label: entry.target.label,
+              httpBaseUrl: window.location.origin,
+              socketUrl: window.location.origin.replace(/^http/, "ws"),
+              httpAuthorization: null,
+              target: entry.target,
+            },
+            session: { ...currentSession, client: clientOf(entry.target.environmentId) },
+            refusedRouteIds: [],
+          }),
+        ),
+      ),
     ),
-  preflight: () => Effect.succeed(true),
+  preflight: () => Effect.succeed("ready" as const),
   checkHost: () => Effect.succeed<RouteCheck>("unchecked"),
 };
 export type FakeDriver = typeof fakeDriver;
+
+export function setFakeHttpScopes(nextScopes: readonly AuthEnvironmentScope[]): boolean {
+  scopes = nextScopes;
+  return environmentInstalled;
+}
+
+export function setFakeSettings(environmentId: EnvironmentId, settings: ServerSettings): void {
+  settingsByEnvironment.set(environmentId, settings);
+  for (const [subscriber, id] of configSubscribers) {
+    if (id === environmentId) Effect.runSync(Queue.offer(subscriber, configSnapshot(id)));
+  }
+}
 
 const realFetch = globalThis.fetch;
 // The app polls for its environment from import, before a test installs one. Hold that
@@ -635,6 +667,7 @@ export function installFakeEnvironment(
     readonly repositoryIdentity?: OrchestrationProjectShell["repositoryIdentity"];
   },
 ): Disposable {
+  environmentInstalled = true;
   threads = fixtures;
   baseServerConfig = {
     ...makeServerConfig(
@@ -665,7 +698,7 @@ export function installFakeEnvironment(
       return json({
         authenticated: true,
         auth,
-        scopes: AuthStandardClientScopes,
+        scopes,
         sessionMethod: "browser-session-cookie",
         expiresAt: "2099-01-01T00:00:00.000Z",
       });
@@ -678,7 +711,11 @@ export function installFakeEnvironment(
   return {
     [Symbol.dispose]: () => {
       globalThis.fetch = realFetch;
+      environmentInstalled = false;
       threads = [];
+      scopes = AuthStandardClientScopes;
+      settingsByEnvironment.clear();
+      targetsByEnvironment.clear();
       baseServerConfig = makeServerConfig([CODEX_PROVIDER]);
       dispatched = [];
       acceptCommands = false;
