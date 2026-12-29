@@ -119,8 +119,8 @@ it.layer(NodeServices.layer)("migrate-dev-db", (it) => {
           Effect.gen(function* () {
             const sql = yield* SqlClient.SqlClient;
             yield* sql`INSERT INTO knowledge_sources
-            (source_id, root, created_at, updated_at, indexed_at, file_count, chunk_count)
-            VALUES ('knowledge-source', '/tmp/kept', '2026-08-01', '2026-08-01', '2026-08-01', 1, 1)`;
+            (source_id, root, created_at, updated_at, indexed_at, file_count, chunk_count, ast_coverage_json)
+            VALUES ('knowledge-source', '/tmp/kept', '2026-08-01', '2026-08-01', '2026-08-01', 1, 1, '{}')`;
             for (const status of ["completed", "failed", "cancelled", pendingStatus]) {
               yield* sql`INSERT INTO knowledge_runs
               (run_id, source_id, operation, status, cleanup_intent, counts_json, admitted_at, updated_at)
@@ -129,7 +129,7 @@ it.layer(NodeServices.layer)("migrate-dev-db", (it) => {
                 ${status === "cleanup" ? "remove" : null}, '{}', '2026-08-01', '2026-08-01')`;
             }
             yield* sql`INSERT INTO knowledge_files (source_id, rel_path, run_id, file_hash)
-            VALUES ('knowledge-source', 'index.ts', 'knowledge-completed', 'committed-hash')`;
+            VALUES ('knowledge-source', 'index.ts', ${`knowledge-${pendingStatus}`}, 'committed-hash')`;
             yield* sql`INSERT INTO knowledge_ast_files (source_id, rel_path, payload_json)
             VALUES ('knowledge-source', 'index.ts', '{"symbols":[],"edges":[]}')`;
             yield* sql`INSERT INTO knowledge_embedding_identity (singleton, identity_json)
@@ -213,14 +213,24 @@ it.layer(NodeServices.layer)("migrate-dev-db", (it) => {
           runs.map((row) => row.status),
           ["completed", "failed", "cancelled"],
         );
-        assert.deepStrictEqual(
-          yield* withDatabase(result.databasePath, readKnowledgeIndex),
-          sourceIndex,
-        );
+        assert.deepStrictEqual(yield* withDatabase(result.databasePath, readKnowledgeIndex), {
+          sources: sourceIndex.sources.map((row) => ({
+            ...row,
+            indexed_at: null,
+            file_count: 0,
+            chunk_count: 0,
+            ast_coverage_json: null,
+          })),
+          files: [],
+          ast: [],
+          identity: [],
+        });
+        assert.deepStrictEqual(yield* withDatabase(source, readKnowledgeIndex), sourceIndex);
         yield* withDatabase(
           result.databasePath,
           Effect.gen(function* () {
             const sql = yield* SqlClient.SqlClient;
+            assert.deepStrictEqual(yield* sql`PRAGMA foreign_key_check`, []);
             assert.deepStrictEqual(yield* sql`SELECT * FROM knowledge_store_binding`, []);
             yield* sql`INSERT INTO knowledge_store_binding (singleton, url)
               VALUES (1, 'https://dev.example')`;

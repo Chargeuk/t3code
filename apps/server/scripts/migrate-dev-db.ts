@@ -200,6 +200,9 @@ const CLEARED_TABLES: ReadonlyArray<string> = [
   "auth_pairing_links",
   "peer_environment_links",
   "knowledge_store_binding",
+  "knowledge_files",
+  "knowledge_ast_files",
+  "knowledge_embedding_identity",
 ];
 
 const PROVIDER_SESSIONS_TABLE = "orchestration_v2_projection_provider_sessions";
@@ -388,6 +391,8 @@ const pruneSnapshot = Effect.fn("pruneDevDbSnapshot")(function* (input: RunMigra
       for (const table of CLEARED_TABLES) {
         yield* sql`DELETE FROM ${sql(table)}`;
       }
+      yield* sql`UPDATE knowledge_sources
+        SET indexed_at = NULL, file_count = 0, chunk_count = 0, ast_coverage_json = NULL`;
     }),
   );
 
