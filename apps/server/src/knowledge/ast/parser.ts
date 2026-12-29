@@ -1,13 +1,14 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Stable symbol IDs use synchronous SHA-256 in the pure record builder.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Stable symbol IDs use synchronous SHA-256 in the pure record builder.
 import * as NodeCrypto from "node:crypto";
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Native query assets load through the Promise boundary wrapped by Effect.tryPromise.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Native query assets load through the Promise boundary wrapped by Effect.tryPromise.
 import * as NodeFSP from "node:fs/promises";
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Native parser packages require their CommonJS entry points.
 import * as NodeModule from "node:module";
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Native package asset paths and extension detection stay synchronous in the parser boundary.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Native package asset paths and extension detection stay synchronous in the parser boundary.
 import * as NodePath from "node:path";
 import * as Effect from "effect/Effect";
 
-import * as Knowledge from "../../../../../packages/contracts/src/knowledge.ts";
+import * as Knowledge from "@t3tools/contracts/knowledge";
 import type {
   KnowledgeAstParseInput,
   KnowledgeAstParseResult,

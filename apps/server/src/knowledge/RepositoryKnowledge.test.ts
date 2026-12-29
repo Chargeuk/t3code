@@ -1,7 +1,8 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import { EnvironmentId, SecretProviderId } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { SecretProviderId } from "@t3tools/contracts/secretReference";
 import { SecretResolver } from "@t3tools/secret-provider-core/server/SecretResolver";
 import { ChromaNotFoundError, type Where } from "chromadb";
 import * as Context from "effect/Context";
@@ -19,7 +20,7 @@ import * as TestClock from "effect/testing/TestClock";
 import { ChildProcessSpawner } from "effect/process";
 import { vi } from "vite-plus/test";
 
-import * as Knowledge from "../../../../packages/contracts/src/knowledge.ts";
+import * as Knowledge from "@t3tools/contracts/knowledge";
 import { ServerEnvironmentIdentity } from "../environment/ServerEnvironment.ts";
 import * as Sqlite from "../codeinfo/Sqlite.ts";
 import * as Settings from "../serverSettings.ts";

@@ -35,7 +35,7 @@ export const layerFromPath = Effect.fn("makeCodeInfoSqliteLive")(function* (dbPa
     NodeSqliteClient.layer({
       filename: dbPath,
       readerWorker: true,
-      checkpointWorker: true,
+      writerWorker: true,
       spanAttributes: {
         "db.name": path.basename(dbPath),
         "service.name": "t3code-server",
@@ -44,7 +44,4 @@ export const layerFromPath = Effect.fn("makeCodeInfoSqliteLive")(function* (dbPa
   );
 }, Layer.unwrap);
 
-export const layerMemory = Layer.provideMerge(
-  layerSetup,
-  NodeSqliteClient.layer({ filename: ":memory:" }),
-);
+export const layerMemory = NodeSqliteClient.layerMemory(layerSetup);

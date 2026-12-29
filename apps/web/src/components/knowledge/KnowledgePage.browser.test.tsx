@@ -1,6 +1,6 @@
 import { RegistryContext } from "@effect/atom-react";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
-  EnvironmentId,
   KnowledgeRunId,
   KnowledgeSourceId,
   type KnowledgeAdmitInput,
@@ -8,7 +8,7 @@ import {
   type KnowledgeRunSummary,
   type KnowledgeSnapshot,
   type KnowledgeSourceSummary,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/knowledge";
 import type { AtomCommandResult } from "@t3tools/client-runtime/state/runtime";
 import * as Cause from "effect/Cause";
 import * as Option from "effect/Option";

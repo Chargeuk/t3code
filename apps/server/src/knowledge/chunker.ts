@@ -1,11 +1,11 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Pure path and SHA-256 operations match the reference format.
+// oxlint-disable effecttsgo/node-builtin-import -- Pure path and SHA-256 operations match the reference format.
 import * as NodeCrypto from "node:crypto";
 import * as NodePath from "node:path";
 
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 
-import { KnowledgeOperationError } from "../../../../packages/contracts/src/knowledge.ts";
+import { KnowledgeOperationError } from "@t3tools/contracts/knowledge";
 import type {
   KnowledgeChunk,
   KnowledgeChunkingOptions,

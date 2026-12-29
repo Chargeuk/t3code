@@ -1,11 +1,11 @@
 import { assert, it } from "@effect/vitest";
-import { EnvironmentId } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { ChromaNotFoundError } from "chromadb";
 import * as Effect from "effect/Effect";
 import * as Result from "effect/Result";
 import { vi } from "vite-plus/test";
 
-import * as Knowledge from "../../../../packages/contracts/src/knowledge.ts";
+import * as Knowledge from "@t3tools/contracts/knowledge";
 import * as Chroma from "./Chroma.ts";
 
 const sdk = vi.hoisted(() => {

@@ -6,7 +6,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 
-import * as Knowledge from "../../../../../packages/contracts/src/knowledge.ts";
+import * as Knowledge from "@t3tools/contracts/knowledge";
 import type { KnowledgeEmbeddingModel } from "../types.ts";
 
 export interface EmbeddingModelsConfig {

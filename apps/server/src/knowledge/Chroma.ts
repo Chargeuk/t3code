@@ -1,9 +1,9 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Map persisted environment IDs to stable Chroma names.
+// oxlint-disable effecttsgo/node-builtin-import -- Map persisted environment IDs to stable Chroma names.
 import * as NodeCrypto from "node:crypto";
 
-import { type EnvironmentId } from "@t3tools/contracts";
+import { type EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { ChromaClient, ChromaNotFoundError, type Where } from "chromadb";
-import * as Knowledge from "../../../../packages/contracts/src/knowledge.ts";
+import * as Knowledge from "@t3tools/contracts/knowledge";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";

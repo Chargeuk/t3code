@@ -2,14 +2,16 @@ import { useAtomValue } from "@effect/atom-react";
 import { getFilesystemBrowsePath } from "@t3tools/client-runtime/state/filesystem";
 import { ensureBrowseDirectoryPath } from "@t3tools/client-runtime/state/projects";
 import { isAtomCommandInterrupted } from "@t3tools/client-runtime/state/runtime";
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { useId, useState } from "react";
 
+import { useEnvironment } from "../../state/environments";
 import { filesystemEnvironment, useFilesystemReadAccess } from "../../state/filesystem";
 import { knowledgeEnvironment } from "../../state/knowledge";
 import { formatEnvironmentQueryError, useEnvironmentQuery } from "../../state/query";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useAtomQueryRunner } from "../../state/use-atom-query-runner";
+import { getEnvironmentBrowsePlatform } from "../CommandPalette.logic";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { Label } from "../ui/label";
@@ -33,7 +35,9 @@ export function KnowledgeSourceForm({
     refresh: true,
   });
   const access = useFilesystemReadAccess(environmentId);
-  const path = getFilesystemBrowsePath(root, "Linux", browsing);
+  const environment = useEnvironment(environmentId);
+  const platform = getEnvironmentBrowsePlatform(environment?.serverConfig?.environment?.platform?.os);
+  const path = getFilesystemBrowsePath(root, platform, browsing);
   const folders = useEnvironmentQuery(
     !disabled && access.canReadFiles && path.isBrowsing
       ? filesystemEnvironment.browse({ environmentId, input: { partialPath: root } })

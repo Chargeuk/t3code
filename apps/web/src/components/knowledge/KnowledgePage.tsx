@@ -1,10 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import { isAtomCommandInterrupted } from "@t3tools/client-runtime/state/runtime";
-import type {
-  EnvironmentId,
-  KnowledgeRunSummary,
-  KnowledgeSourceSummary,
-} from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { KnowledgeRunSummary, KnowledgeSourceSummary } from "@t3tools/contracts/knowledge";
 import { useState } from "react";
 
 import { useEnvironment, useEnvironments, usePrimaryEnvironmentId } from "../../state/environments";

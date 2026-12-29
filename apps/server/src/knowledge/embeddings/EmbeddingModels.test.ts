@@ -6,7 +6,7 @@ import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import { expect, vi } from "vite-plus/test";
 
-import * as Knowledge from "../../../../../packages/contracts/src/knowledge.ts";
+import * as Knowledge from "@t3tools/contracts/knowledge";
 import * as DeterministicEmbeddings from "./DeterministicEmbeddings.ts";
 import * as EmbeddingModels from "./EmbeddingModels.ts";
 

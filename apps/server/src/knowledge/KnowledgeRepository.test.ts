@@ -5,7 +5,7 @@ import * as Layer from "effect/Layer";
 import * as Result from "effect/Result";
 import * as SqlClient from "effect/sql/SqlClient";
 
-import * as Knowledge from "../../../../packages/contracts/src/knowledge.ts";
+import * as Knowledge from "@t3tools/contracts/knowledge";
 import migration from "../codeinfo/Migrations/001_RepositoryKnowledge.ts";
 import bindingMigration from "../codeinfo/Migrations/002_KnowledgeStoreBinding.ts";
 import * as Sqlite from "../codeinfo/Sqlite.ts";

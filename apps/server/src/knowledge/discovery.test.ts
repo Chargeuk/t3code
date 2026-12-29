@@ -1,10 +1,10 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Mock file identities for portable descriptor validation.
+// oxlint-disable effecttsgo/node-builtin-import -- Mock file identities for portable descriptor validation.
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
-import { VcsProcessOutputLimitError } from "@t3tools/contracts";
+import { VcsProcessOutputLimitError } from "@t3tools/contracts/vcs";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -127,6 +127,7 @@ describe("Knowledge discovery", () => {
                   operation: input.operation,
                   command: input.command,
                   cwd: input.cwd,
+                  argumentCount: input.args.length,
                   stream: "stdout",
                   maxBytes: 8,
                   observedBytes: 9,

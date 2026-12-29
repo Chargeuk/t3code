@@ -1,7 +1,7 @@
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
-import * as Knowledge from "../../../../../packages/contracts/src/knowledge.ts";
+import * as Knowledge from "@t3tools/contracts/knowledge";
 import type { KnowledgeEmbeddingModel } from "../types.ts";
 import * as EmbeddingModels from "./EmbeddingModels.ts";
 

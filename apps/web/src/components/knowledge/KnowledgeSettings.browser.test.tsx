@@ -1,12 +1,11 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { KnowledgeEmbeddingModelsResult, KnowledgeSnapshot } from "@t3tools/contracts/knowledge";
 import {
   DEFAULT_SERVER_SETTINGS,
-  EnvironmentId,
-  type KnowledgeEmbeddingModelsResult,
-  type KnowledgeSnapshot,
   type ServerSettings,
   type ServerSettingsPatch,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/settings";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import { useContext, type ComponentProps, type ReactNode } from "react";
 import { expect, it, vi } from "vite-plus/test";

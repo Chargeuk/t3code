@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Descriptor containment and open flags are not exposed by FileSystem.
+// oxlint-disable effecttsgo/node-builtin-import -- Descriptor containment and open flags are not exposed by FileSystem.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
@@ -8,7 +8,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 
-import { KnowledgeOperationError } from "../../../../packages/contracts/src/knowledge.ts";
+import { KnowledgeOperationError } from "@t3tools/contracts/knowledge";
 import { splitNullSeparatedGitStdoutPaths } from "../vcs/GitVcsDriverCore.ts";
 import * as VcsProcess from "../vcs/VcsProcess.ts";
 import { isWithinRoot } from "../workspace/KnownWorkspaces.ts";
