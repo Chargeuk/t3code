@@ -15,16 +15,13 @@ import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
-import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
 import { ChildProcessSpawner } from "effect/process";
 import { vi } from "vite-plus/test";
 
 import * as Knowledge from "../../../../packages/contracts/src/knowledge.ts";
 import { ServerEnvironmentIdentity } from "../environment/ServerEnvironment.ts";
-import migration from "../persistence/Migrations/081_RepositoryKnowledge.ts";
-import bindingMigration from "../persistence/Migrations/082_KnowledgeStoreBinding.ts";
-import * as Sqlite from "../persistence/Sqlite.ts";
+import * as Sqlite from "../codeinfo/Sqlite.ts";
 import * as Settings from "../serverSettings.ts";
 import * as VcsProcess from "../vcs/VcsProcess.ts";
 import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
@@ -191,23 +188,12 @@ function setup() {
       });
     }),
   ).pipe(Layer.provide(Deterministic.layer));
-  const database = Layer.effectDiscard(
-    Effect.gen(function* () {
-      const sql = yield* SqlClient.SqlClient;
-      if (
-        (yield* sql`SELECT name FROM sqlite_schema WHERE name = 'knowledge_sources'`).length === 0
-      ) {
-        yield* migration;
-        yield* bindingMigration;
-      }
-    }),
-  ).pipe(Layer.provideMerge(Sqlite.layerMemory));
   const secretReads: unknown[] = [];
   const dependencies = Layer.mergeAll(
     Layer.succeed(ServerEnvironmentIdentity, {
       getEnvironmentId: Effect.succeed(EnvironmentId.make("test-env")),
     }),
-    Repository.layer.pipe(Layer.provideMerge(database)),
+    Repository.layer.pipe(Layer.provideMerge(Sqlite.layerMemory)),
     WorkspacePaths.layer,
     embeddingLayer,
     Settings.ServerSettingsService.layerTest({ knowledge: { embedding: fixtureSelection } }),
