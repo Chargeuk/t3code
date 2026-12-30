@@ -21,10 +21,6 @@ export function createAgentsEnvironmentAtoms<R, E>(
       label: "environment-data:codeinfo:agent-launch",
       tag: WS_METHODS.agentLaunch,
     }),
-    routineProgress: createEnvironmentRpcQueryAtomFamily(runtime, {
-      label: "environment-data:codeinfo:routine-progress",
-      tag: WS_METHODS.routineProgress,
-    }),
     routineLive: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
       label: "environment-data:codeinfo:routine-live",
       tag: WS_METHODS.routineSubscribe,

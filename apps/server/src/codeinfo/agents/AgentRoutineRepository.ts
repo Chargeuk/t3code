@@ -7,6 +7,7 @@ import {
   ThreadId,
 } from "@t3tools/contracts/baseSchemas";
 import * as Agents from "@t3tools/contracts/codeinfo/agents";
+import { ModelSelection } from "@t3tools/contracts/modelSelection";
 import { KnowledgeRunId, KnowledgeSourceId } from "@t3tools/contracts/knowledge";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -33,6 +34,7 @@ const Item = Schema.Struct({
   messageId: Schema.optionalKey(MessageId),
   runId: Schema.optionalKey(RunId),
   preparedHash: Schema.optionalKey(Schema.String),
+  preparedMessage: Schema.optionalKey(Schema.String),
   waitMode: Schema.Literals(["terminal", "delegated"]),
   sourceIds: Schema.optionalKey(Schema.Array(KnowledgeSourceId)),
   sourcePosition: Schema.optionalKey(Schema.Number),
@@ -50,6 +52,7 @@ const RecordSchema = Schema.Struct({
   startStep: Schema.Number,
   totalSteps: Schema.Number,
   waitMode: Schema.optionalKey(Schema.Literals(["terminal", "delegated"])),
+  modelSelection: Schema.optionalKey(ModelSelection),
   threadId: Schema.NullOr(ThreadId),
   currentStep: Schema.Number,
   status: Agents.RoutineStatus,

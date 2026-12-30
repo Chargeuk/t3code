@@ -191,10 +191,18 @@ function RoutineHistory({ environmentId, projectId, threadId }: Props) {
             <Text color={theme.secondary}>
               {m(statusLabels[invocation.status])} · {invocation.invocationId}
             </Text>
+            {invocation.currentStep !== null ? (
+              <Text color={theme.secondary}>
+                {m(
+                  msg`Step ${{ step: invocation.currentStep }} of ${{ total: invocation.totalSteps }}`,
+                )}
+              </Text>
+            ) : null}
             {invocation.items.map((item) => (
               <View key={item.step}>
                 <Text color={theme.secondary}>
-                  {m(msg`Step ${{ step: item.step }}`)}: {m(statusLabels[item.status])}
+                  {m(msg`Step ${{ step: item.step }} of ${{ total: invocation.totalSteps }}`)}:{" "}
+                  {m(statusLabels[item.status])}
                   {item.outcome === null ? "" : ` · ${m(outcomeLabels[item.outcome])}`}
                 </Text>
                 {item.knowledgeOutcomes?.map((entry) => (

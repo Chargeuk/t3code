@@ -45,7 +45,6 @@ type Resolution = {
   readonly definition: Definitions.AgentDefinition;
 };
 export interface NamedAgentLaunchOptions {
-  readonly initialMessageId?: MessageId;
   /** Supplied only by an authenticated caller after authorizing dispatch to this thread. */
   readonly continuationAuthority?: {
     readonly authorized: true;
@@ -108,9 +107,14 @@ const make = Effect.gen(function* () {
     const settings = yield* settingsService.getSettings.pipe(
       Effect.mapError((cause) => error("settings", "could not read settings", cause)),
     );
-    const shells = yield* projects
-      .listShells()
-      .pipe(Effect.mapError((cause) => error("project", "could not list projects", cause)));
+    const shells = yield* projects.listShells().pipe(
+      Effect.catch((cause) =>
+        Effect.gen(function* () {
+          yield* Effect.logWarning("Could not list optional project roots", { cause });
+          return [];
+        }),
+      ),
+    );
     const roots = new Set([path.resolve(project.workspaceRoot)]);
     const otherProjectRoots: string[] = [];
     for (const shell of shells) {
@@ -277,9 +281,7 @@ const make = Effect.gen(function* () {
           if (validated !== undefined) selection = { ...selection, options: validated };
         }
         const messageId =
-          options?.initialMessageId ??
-          input.initialMessage.messageId ??
-          MessageId.make(`agent:${input.commandId}`);
+          input.initialMessage.messageId ?? MessageId.make(`agent:${input.commandId}`);
         const dispatched = yield* ThreadMessageIntake.dispatchCommand(
           {
             type: "message.dispatch",
@@ -354,9 +356,7 @@ const make = Effect.gen(function* () {
           threadId,
         });
         const messageId =
-          options?.initialMessageId ??
-          input.initialMessage.messageId ??
-          MessageId.make(`agent:${input.commandId}`);
+          input.initialMessage.messageId ?? MessageId.make(`agent:${input.commandId}`);
         const { runs } = yield* threads
           .getProjectThreadRecords({ projectId: input.projectId, threadId }, ["runs"], {
             runForMessageId: messageId,

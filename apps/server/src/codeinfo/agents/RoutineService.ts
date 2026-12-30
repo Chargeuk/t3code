@@ -280,11 +280,21 @@ const make = Effect.gen(function* () {
               const message = projection.messages.find((value) => value.id === active.messageId);
               const run = projection.runs.find((value) => value.id === message?.runId);
               if (message === undefined || run === undefined) return current;
+              if (active.preparedMessage !== undefined && message.text !== active.preparedMessage)
+                return yield* fail("reconcile prepared message");
               if (active.runId !== undefined && active.runId !== run.id)
                 return yield* fail("reconcile accepted run");
               const accepted: RoutineRecord = {
                 ...current,
-                active: { ...active, phase: "accepted", runId: run.id },
+                active: {
+                  step: active.step,
+                  phase: "accepted",
+                  commandId: active.commandId,
+                  messageId: active.messageId,
+                  preparedHash: active.preparedHash,
+                  waitMode: active.waitMode,
+                  runId: run.id,
+                },
                 items: current.items.map((item) =>
                   item.step === active.step ? { ...item, runId: run.id } : item,
                 ),
@@ -548,6 +558,7 @@ const make = Effect.gen(function* () {
           startStep,
           totalSteps: definition.items.length,
           waitMode,
+          ...(input.modelSelection === undefined ? {} : { modelSelection: input.modelSelection }),
           threadId,
           currentStep: startStep,
           status: "running",
@@ -573,7 +584,10 @@ const make = Effect.gen(function* () {
           record.threadId !== threadId ||
           record.intentKey !== intentKey ||
           record.waitMode !== waitMode ||
-          (record.active !== null && record.active.waitMode !== waitMode)
+          (record.active !== null && record.active.waitMode !== waitMode) ||
+          (record.modelSelection !== undefined &&
+            (input.modelSelection === undefined ||
+              encodeJson(record.modelSelection) !== encodeJson(input.modelSelection)))
         )
           return yield* fail("reconcile invocation");
         const save = Effect.fn("RoutineService.save")(function* (next: RoutineRecord) {
@@ -648,7 +662,7 @@ const make = Effect.gen(function* () {
                 ),
                 updatedAt: DateTime.formatIso(yield* DateTime.now),
               });
-              return record;
+              return yield* fail("resolve Knowledge targets", targetResult.failure);
             }
             const targets = targetResult?.success;
             const sourceIds = targets?.sourceIds ?? record.active?.sourceIds;
@@ -698,6 +712,27 @@ const make = Effect.gen(function* () {
                   if (record.stopRequested) return false;
                   const result = yield* Effect.result(knowledge.admit({ target: { sourceId } }));
                   if (result._tag === "Failure") {
+                    const cause = result.failure;
+                    if (
+                      cause._tag === "KnowledgeSourceBusyError" ||
+                      (cause._tag === "KnowledgeNotFoundError" && cause.entity === "source") ||
+                      (cause._tag === "KnowledgeOperationError" &&
+                        cause.code === "source_unavailable")
+                    ) {
+                      record = yield* save({
+                        ...record,
+                        active: null,
+                        status: "failed",
+                        error: "Knowledge admission failed",
+                        items: record.items.map((value) =>
+                          value.step === step
+                            ? { ...value, status: "failed", outcome: "failure" }
+                            : value,
+                        ),
+                        updatedAt: DateTime.formatIso(yield* DateTime.now),
+                      });
+                      return yield* fail("admit Knowledge", cause);
+                    }
                     record = yield* save({
                       ...record,
                       status: "unresolved",
@@ -796,6 +831,9 @@ const make = Effect.gen(function* () {
                     commandId,
                     messageId,
                     preparedHash,
+                    ...(prepared?.kind === "instruction"
+                      ? { preparedMessage: prepared.instruction }
+                      : {}),
                     waitMode,
                   },
                   items: record.items.map((value) =>
@@ -838,6 +876,8 @@ const make = Effect.gen(function* () {
                 const message = projection.messages.find((value) => value.id === messageId);
                 const run = projection.runs.find((value) => value.id === message?.runId);
                 if (message === undefined || run === undefined) return false;
+                if (active.preparedMessage !== undefined && message.text !== active.preparedMessage)
+                  return yield* fail("reconcile prepared message");
                 runId = run.id;
               } else if (active.phase === "dispatching") {
                 if (
@@ -849,25 +889,25 @@ const make = Effect.gen(function* () {
                   )
                 )
                   return yield* fail("conflicting receipt");
-                if (prepared?.kind !== "instruction")
+                if (active.preparedMessage === undefined)
                   return yield* fail("missing prepared message");
+                const modelSelection = record.modelSelection ?? input.modelSelection;
                 const sent = yield* threads
                   .sendToThread({
                     projectId: input.projectId,
                     threadId,
                     commandId,
                     messageId,
-                    text: prepared.instruction,
+                    text: active.preparedMessage,
                     attachments: [],
                     mode: "queue",
                     createdBy: "system",
                     creationSource: "server",
-                    ...(input.modelSelection === undefined
-                      ? {}
-                      : { modelSelection: input.modelSelection }),
+                    ...(modelSelection === undefined ? {} : { modelSelection }),
                   })
                   .pipe(Effect.mapError((cause) => fail("dispatch message", cause)));
-                if (sent.message.id !== messageId) return yield* fail("match accepted message");
+                if (sent.message.id !== messageId || sent.message.text !== active.preparedMessage)
+                  return yield* fail("match accepted message");
                 runId = sent.run.id;
               }
               if (active.phase === "accepted" && Option.isNone(receipt))

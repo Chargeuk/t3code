@@ -267,10 +267,15 @@ const make = Effect.gen(function* () {
     );
     const systemPrompt =
       origin.kind === "codeinfo"
-        ? originalPrompt?.replace(
-            "Use `code_info` first for:\n- likely file locations\n- reusable local patterns\n- current contracts\n- repository facts\n- existing proof locations",
-            "Use `t3_knowledge_list` to find available sources and `t3_knowledge_retrieve` to find relevant chunks for likely file locations, reusable local patterns, current contracts, repository facts, and existing proof locations. Inspect the actual files to verify them.",
-          )
+        ? originalPrompt
+            ?.replace(
+              "Use `code_info` first for:\n- likely file locations\n- reusable local patterns\n- current contracts\n- repository facts\n- existing proof locations",
+              "Use `t3_knowledge_list` to find available sources and `t3_knowledge_retrieve` to find relevant chunks for likely file locations, reusable local patterns, current contracts, repository facts, and existing proof locations. Inspect the actual files to verify them.",
+            )
+            .replace(
+              "Use code_info first for local repository questions, then inspect relevant source directly.",
+              "Use `t3_knowledge_list` to find available sources and `t3_knowledge_retrieve` for relevant repository chunks, then inspect relevant source directly.",
+            )
         : originalPrompt;
     const features = Predicate.isObject(config.features) ? config.features : {};
     const tools = Predicate.isObject(config.tools) ? config.tools : {};
