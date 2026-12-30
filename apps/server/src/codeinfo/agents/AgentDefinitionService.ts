@@ -86,7 +86,7 @@ export interface AgentDefinition {
 }
 export type PreparedRoutineMessage =
   | { readonly kind: "instruction"; readonly instruction: string }
-  | { readonly kind: "skip"; readonly reason: "empty_markdown" };
+  | { readonly kind: "skip" };
 
 export class AgentDefinitionError extends Schema.TaggedError<AgentDefinitionError>()(
   "AgentDefinitionError",
@@ -580,7 +580,7 @@ const make = Effect.gen(function* () {
       if (content !== undefined)
         return content.trim()
           ? { kind: "instruction" as const, instruction: content }
-          : { kind: "skip" as const, reason: "empty_markdown" as const };
+          : { kind: "skip" as const };
     }
     return yield* failure("prepare markdown", file, "markdown not found");
   });

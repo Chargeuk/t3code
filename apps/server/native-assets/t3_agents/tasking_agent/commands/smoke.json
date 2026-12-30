@@ -1,5 +1,5 @@
 {
-  "Description": "Smoke-test command macro for validating run_command wiring (single quick step).",
+  "Description": "Run a single quick message to check Routine execution.",
   "items": [
     {
       "type": "message",

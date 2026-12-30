@@ -205,15 +205,67 @@ const make = Effect.gen(function* () {
           .get(invocationId)
           .pipe(Effect.mapError((cause) => fail("read invocation", cause)));
         const waitMode = options?.waitMode ?? "terminal";
-        const intentKey = hashTelemetryId(encodeJson([input, waitMode]));
+        const legacyIntentKey = hashTelemetryId(encodeJson([input, waitMode]));
+        const canonicalIntent = (
+          projectId: RoutineRecord["projectId"],
+          scopedThreadId: RoutineRecord["threadId"],
+          profileName: string,
+          routineName: string,
+          startStep: number,
+          modelSelection: RoutineRecord["modelSelection"],
+          mode: RoutineRecord["waitMode"],
+        ) =>
+          `routine-v1:${hashTelemetryId(
+            encodeJson([
+              invocationId,
+              projectId,
+              scopedThreadId,
+              profileName,
+              routineName,
+              startStep,
+              modelSelection ?? null,
+              mode,
+            ]),
+          )}`;
+        const canonicalEligible =
+          input.reuseExistingThread !== false &&
+          input.title === undefined &&
+          input.runtimeMode === undefined &&
+          input.interactionMode === undefined &&
+          input.workspaceStrategy === undefined;
+        const canonicalKey = canonicalEligible
+          ? canonicalIntent(
+              input.projectId,
+              threadId,
+              input.profileName,
+              commandName,
+              input.startStep ?? 1,
+              input.modelSelection,
+              waitMode,
+            )
+          : null;
         if (existing !== null) {
+          const matchesIntent = existing.intentKey.startsWith("routine-v1:")
+            ? canonicalKey !== null &&
+              existing.intentKey === canonicalKey &&
+              existing.intentKey ===
+                canonicalIntent(
+                  existing.projectId,
+                  existing.threadId,
+                  existing.profileName,
+                  existing.commandName,
+                  existing.startStep,
+                  existing.modelSelection,
+                  existing.waitMode,
+                )
+            : existing.intentKey === legacyIntentKey;
           if (
             existing.invocationId !== invocationId ||
             existing.projectId !== input.projectId ||
             existing.threadId !== threadId ||
             existing.profileName !== input.profileName ||
             existing.commandName !== commandName ||
-            existing.intentKey !== intentKey ||
+            !matchesIntent ||
             existing.waitMode !== waitMode ||
             (existing.active !== null && existing.active.waitMode !== waitMode) ||
             encodeJson(existing.origin) !== encodeJson(association.origin)
@@ -545,6 +597,11 @@ const make = Effect.gen(function* () {
         const startStep = input.startStep ?? 1;
         if (!Number.isInteger(startStep) || startStep < 1 || startStep > definition.items.length)
           return yield* fail("validate start step");
+        const intentKey =
+          existing?.intentKey ??
+          (definition.items.every((item) => item.type === "message") && canonicalKey !== null
+            ? canonicalKey
+            : legacyIntentKey);
         const fingerprint = routineDefinitionFingerprint(definition);
         const now = DateTime.formatIso(yield* DateTime.now);
         const initial: RoutineRecord = {
@@ -583,6 +640,17 @@ const make = Effect.gen(function* () {
         if (
           record.threadId !== threadId ||
           record.intentKey !== intentKey ||
+          (record.intentKey.startsWith("routine-v1:") &&
+            record.intentKey !==
+              canonicalIntent(
+                record.projectId,
+                record.threadId,
+                record.profileName,
+                record.commandName,
+                record.startStep,
+                record.modelSelection,
+                record.waitMode,
+              )) ||
           record.waitMode !== waitMode ||
           (record.active !== null && record.active.waitMode !== waitMode) ||
           (record.modelSelection !== undefined &&
