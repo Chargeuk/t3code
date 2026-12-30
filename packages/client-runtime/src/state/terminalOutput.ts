@@ -6,6 +6,7 @@ import {
   terminalSequenceStateAfter,
   type TerminalSessionSnapshot,
 } from "@t3tools/contracts/terminal";
+import { splitStringByUtf8Bytes, utf8ByteLengthFast } from "@t3tools/shared/String";
 
 export interface TerminalOutputChunk {
   readonly startOffset: number;
@@ -64,8 +65,6 @@ const MAX_TERMINAL_OUTPUT_CHUNKS = 1_024;
 // Joining a larger write costs more in string copies than the chunk it saves.
 const MAX_COALESCED_WRITE_BYTES = 1_024;
 const textEncoder = new TextEncoder();
-// A BOM at a retained chunk boundary is terminal data, not an encoding marker.
-const textDecoder = new TextDecoder("utf-8", { ignoreBOM: true });
 
 export const EMPTY_TERMINAL_OUTPUT_STATE = Object.freeze<TerminalOutputState>({
   generation: 0,
@@ -76,68 +75,6 @@ export const EMPTY_TERMINAL_OUTPUT_STATE = Object.freeze<TerminalOutputState>({
   sequenceState: TERMINAL_SEQUENCE_GROUND,
   textStartOffset: 0,
 });
-
-interface Utf8Chunk {
-  readonly data: string;
-  readonly byteLength: number;
-}
-
-function utf8ByteLengthFast(data: string): number {
-  const len = data.length;
-  let bytes = len;
-  for (let i = 0; i < len; i += 1) {
-    const code = data.charCodeAt(i);
-    if (code < 0x80) continue;
-    if (code < 0x800) {
-      bytes += 1;
-    } else if (code >= 0xd800 && code <= 0xdbff && i + 1 < len) {
-      const next = data.charCodeAt(i + 1);
-      if (next >= 0xdc00 && next <= 0xdfff) {
-        bytes += 2;
-        i += 1;
-      } else {
-        bytes += 2;
-      }
-    } else {
-      bytes += 2;
-    }
-  }
-  return bytes;
-}
-
-function splitStringByUtf8Bytes(data: string, maxBytes: number): ReadonlyArray<Utf8Chunk> {
-  if (data.length === 0) return [];
-  if (data.length * 3 <= maxBytes) {
-    return [{ data, byteLength: utf8ByteLengthFast(data) }];
-  }
-
-  const encoded = textEncoder.encode(data);
-  if (encoded.byteLength <= maxBytes) {
-    return [{ data, byteLength: encoded.byteLength }];
-  }
-
-  const chunks: Utf8Chunk[] = [];
-  let offset = 0;
-  while (offset < encoded.byteLength) {
-    let end = Math.min(offset + maxBytes, encoded.byteLength);
-    while (end < encoded.byteLength && ((encoded[end] ?? 0) & 0xc0) === 0x80) {
-      end -= 1;
-    }
-    // A degenerate budget smaller than one code point still has to advance:
-    // include the whole code point rather than looping forever.
-    if (end === offset) {
-      end = Math.min(offset + maxBytes, encoded.byteLength);
-      while (end < encoded.byteLength && ((encoded[end] ?? 0) & 0xc0) === 0x80) {
-        end += 1;
-      }
-    }
-    const bytes = encoded.subarray(offset, end);
-    chunks.push({ data: textDecoder.decode(bytes), byteLength: bytes.byteLength });
-    offset = end;
-  }
-
-  return chunks;
-}
 
 function splitOutputChunks(
   data: string,

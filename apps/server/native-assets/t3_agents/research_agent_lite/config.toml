@@ -1,0 +1,8 @@
+codeinfo_provider = "codex"
+model = "gpt-6-luna"
+model_reasoning_effort = "high"
+personality = "friendly"
+web_search = "live"
+
+[features]
+view_image = true

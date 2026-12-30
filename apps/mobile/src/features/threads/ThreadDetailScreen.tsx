@@ -1,5 +1,6 @@
 import { leadingBoundary } from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import { ChildThreadApprovals } from "./ChildThreadApprovals";
+import { AgentRoutines } from "../codeinfo/AgentRoutines";
 import { useFormattingLocale } from "../../i18n/formattingLocale";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { FORK_UNAVAILABLE } from "@t3tools/client-runtime/state/composer-dispatch";
@@ -2271,6 +2272,14 @@ function ThreadDetailBody(
                 </View>
 
                 <View style={composerSlotHidden ? { display: "none" } : undefined}>
+                  {!props.draftMode && !isProviderSubagent && props.selectedThreadDetailRef ? (
+                    <AgentRoutines
+                      key={selectedThreadKey}
+                      environmentId={props.environmentId}
+                      projectId={props.selectedThread.projectId}
+                      threadId={props.selectedThread.id}
+                    />
+                  ) : null}
                   {isProviderSubagent ? (
                     <View
                       className="self-center px-3 pt-1.5"

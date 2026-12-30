@@ -85,6 +85,10 @@ import * as IssueTrackerBindings from "./persistence/IssueTrackerBindings.ts";
 import * as IssueTrackerRegistry from "./issue/IssueTrackerRegistry.ts";
 import * as SqlitePersistence from "./persistence/Sqlite.ts";
 import * as CodeinfoSqlite from "./codeinfo/Sqlite.ts";
+import * as AgentProfileLookup from "./codeinfo/agents/AgentProfileLookup.ts";
+import * as AgentDefinitionService from "./codeinfo/agents/AgentDefinitionService.ts";
+import * as AgentRoutineRepository from "./codeinfo/agents/AgentRoutineRepository.ts";
+import * as NamedAgentService from "./codeinfo/agents/NamedAgentService.ts";
 import * as PullRequestFilesViewed from "./persistence/PullRequestFilesViewed.ts";
 import * as PullRequestReviewGuides from "./persistence/PullRequestReviewGuides.ts";
 import * as PullRequestReviewGuideService from "./pullRequest/PullRequestReviewGuideService.ts";
@@ -719,7 +723,30 @@ const layerTaskFolders = TaskFolders.layer.pipe(
   Layer.provide(layerGitWorkflow),
 );
 
+const layerCodeinfoSqlite = Layer.unwrap(
+  Effect.gen(function* () {
+    const { stateDir } = yield* ServerConfig.ServerConfig;
+    const path = yield* Path.Path;
+    return CodeinfoSqlite.layerFromPath(path.join(stateDir, "codeinfo.sqlite"));
+  }),
+);
+const layerAgentRepository = AgentRoutineRepository.layer.pipe(Layer.provide(layerCodeinfoSqlite));
+const layerAgentDefinitions = AgentDefinitionService.layer.pipe(
+  Layer.provide(WorkspacePaths.layer),
+);
+const layerAgentProfileLookup = AgentProfileLookup.layer.pipe(
+  Layer.provide(
+    Layer.mergeAll(
+      layerAgentRepository,
+      layerAgentDefinitions,
+      ProjectStore.layer,
+      ProjectionStoreV2.layer,
+    ),
+  ),
+);
+
 const layerOrchestrationV2Runtime = RuntimeLayer.layerProduction.pipe(
+  Layer.provide(layerAgentProfileLookup),
   Layer.provide(
     WorkflowForge.layer.pipe(
       Layer.provide(layerIssueService),
@@ -768,15 +795,7 @@ const layerThreadPullRequestWorker = Layer.effectDiscard(
 ).pipe(Layer.provide(layerPullRequestService));
 
 const layerKnowledge = RepositoryKnowledgeLive.layer.pipe(
-  Layer.provide(
-    Layer.unwrap(
-      Effect.gen(function* () {
-        const { stateDir } = yield* ServerConfig.ServerConfig;
-        const path = yield* Path.Path;
-        return CodeinfoSqlite.layerFromPath(path.join(stateDir, "codeinfo.sqlite"));
-      }),
-    ),
-  ),
+  Layer.provide(layerCodeinfoSqlite),
   Layer.provide(
     Layer.unwrap(
       Effect.gen(function* () {
@@ -923,6 +942,11 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   ),
 )
   .pipe(
+    Layer.provideMerge(
+      NamedAgentService.layer.pipe(
+        Layer.provide(Layer.merge(layerAgentRepository, layerAgentDefinitions)),
+      ),
+    ),
     Layer.provideMerge(layerOrchestrationApplication),
     // One hub, which the feeders above and the workflow store inside the runtime publish to.
     Layer.provideMerge(MilestoneHub.layer),

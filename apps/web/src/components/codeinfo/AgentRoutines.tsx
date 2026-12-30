@@ -1,0 +1,301 @@
+import { useAtomValue } from "@effect/atom-react";
+import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
+import {
+  CommandId,
+  type EnvironmentId,
+  type ProjectId,
+  type ThreadId,
+} from "@t3tools/contracts/baseSchemas";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type { RoutineProgress } from "@t3tools/contracts/codeinfo/agents";
+import { T, useGT, useMessages } from "gt-react";
+import { useEffect, useState } from "react";
+
+import { randomUUID } from "../../lib/utils";
+import { agentsEnvironment } from "../../state/codeinfo/agents";
+import { useEnvironmentQuery } from "../../state/query";
+import { useAtomCommand } from "../../state/use-atom-command";
+import { Button } from "../ui/button";
+import { Input } from "../ui/input";
+import { Textarea } from "../ui/textarea";
+
+export function AgentRoutines(props: {
+  readonly environmentId: EnvironmentId;
+  readonly projectId: ProjectId;
+  readonly threadId: ThreadId | null;
+  readonly routeThreadId: ThreadId;
+  readonly modelSelection: ModelSelection | null;
+  readonly onOpenThread: (threadId: ThreadId, environmentId: EnvironmentId) => void;
+}) {
+  const gt = useGT();
+  const messages = useMessages();
+  const [open, setOpen] = useState(false);
+  const [message, setMessage] = useState("");
+  const [startStep, setStartStep] = useState("1");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Listen for palette requests targeting this chat.
+  useEffect(() => {
+    const onOpen = (event: Event) => {
+      const target = (
+        event as CustomEvent<{
+          environmentId: EnvironmentId;
+          projectId: ProjectId;
+          threadId: ThreadId;
+        }>
+      ).detail;
+      if (
+        target?.environmentId === props.environmentId &&
+        target.projectId === props.projectId &&
+        target.threadId === props.routeThreadId
+      )
+        setOpen(true);
+    };
+    window.addEventListener("t3code:open-agent-routines", onOpen);
+    return () => window.removeEventListener("t3code:open-agent-routines", onOpen);
+  }, [props.environmentId, props.projectId, props.routeThreadId]);
+  const catalog = useEnvironmentQuery(
+    open
+      ? agentsEnvironment.agentCatalog({
+          environmentId: props.environmentId,
+          input: { projectId: props.projectId },
+        })
+      : null,
+  );
+  const live = useEnvironmentQuery(
+    props.threadId === null
+      ? null
+      : agentsEnvironment.routineLive({
+          environmentId: props.environmentId,
+          input: { projectId: props.projectId, threadId: props.threadId },
+        }),
+  );
+  const canLaunch = useAtomValue(agentsEnvironment.agentLaunch.permissionAtom(props.environmentId));
+  const canStop = useAtomValue(agentsEnvironment.routineStop.permissionAtom(props.environmentId));
+  const launch = useAtomCommand(agentsEnvironment.agentLaunch, { reportFailure: false });
+  const stop = useAtomCommand(agentsEnvironment.routineStop, { reportFailure: false });
+  const statusLabel = (
+    status:
+      | RoutineProgress["status"]
+      | RoutineProgress["items"][number]["status"]
+      | NonNullable<RoutineProgress["items"][number]["outcome"]>,
+  ) => {
+    switch (status) {
+      case "queued":
+        return gt`Queued`;
+      case "pending":
+        return gt`Pending`;
+      case "running":
+        return gt`Running`;
+      case "completed":
+        return gt`Completed`;
+      case "failed":
+        return gt`Failed`;
+      case "stopped":
+        return gt`Stopped`;
+      case "skipped":
+        return gt`Skipped`;
+      case "success":
+        return gt`Success`;
+      case "warning":
+        return gt`Warning`;
+      case "failure":
+        return gt`Failure`;
+    }
+  };
+  const step = Number(startStep);
+  const validStep = Number.isSafeInteger(step) && step > 0;
+
+  async function launchAgent(profileName: string, commandName?: string) {
+    if (busy || !canLaunch || (commandName !== undefined && !validStep)) return;
+    setBusy(true);
+    setError(null);
+    const result = await launch({
+      environmentId: props.environmentId,
+      input: {
+        projectId: props.projectId,
+        commandId: CommandId.make(randomUUID()),
+        profileName,
+        ...(props.modelSelection === null ? {} : { modelSelection: props.modelSelection }),
+        ...(commandName === undefined ? {} : { commandName, startStep: step }),
+        ...(message.trim() ? { initialMessage: { text: message, attachments: [] } } : {}),
+      },
+    });
+    setBusy(false);
+    if (result._tag === "Success") {
+      props.onOpenThread(result.value.threadId, props.environmentId);
+    } else {
+      const reason =
+        thrownErrorMessage(squashAtomCommandFailure(result), messages) ?? gt`The request failed.`;
+      setError(
+        commandName === undefined
+          ? gt`Could not launch Agent ${{ profileName }}: ${{ reason }}`
+          : gt`Could not start Routine ${{ commandName }} for ${{ profileName }}: ${{ reason }}`,
+      );
+    }
+  }
+
+  async function stopRoutine(invocation: RoutineProgress) {
+    if (busy || !canStop || props.threadId === null) return;
+    setBusy(true);
+    setError(null);
+    const result = await stop({
+      environmentId: props.environmentId,
+      input: {
+        projectId: props.projectId,
+        threadId: props.threadId,
+        invocationId: invocation.invocationId,
+      },
+    });
+    setBusy(false);
+    if (result._tag !== "Success") {
+      setError(
+        thrownErrorMessage(squashAtomCommandFailure(result), messages) ??
+          gt`Could not stop Routine.`,
+      );
+    } else if (!result.value.applied) {
+      setError(gt`The Routine was already stopped or finished.`);
+    }
+  }
+
+  return (
+    <div className="shrink-0 border-b px-3 py-1">
+      <Button size="xs" variant="ghost" aria-expanded={open} onClick={() => setOpen(!open)}>
+        <T>Agents and Routines</T>
+      </Button>
+      {open ? (
+        <div className="max-h-80 overflow-y-auto py-2 text-sm">
+          {catalog.error ? (
+            <p role="alert">
+              {catalog.error}{" "}
+              <Button size="xs" variant="outline" onClick={catalog.refresh}>
+                <T>Retry</T>
+              </Button>
+            </p>
+          ) : null}
+          {catalog.isPending && catalog.data === null ? (
+            <p>
+              <T>Loading Agents…</T>
+            </p>
+          ) : null}
+          {catalog.data?.agents.length === 0 ? (
+            <p>
+              <T>No Agents found.</T>
+            </p>
+          ) : null}
+          <label className="block">
+            <T>Initial message (optional)</T>
+            <Textarea value={message} onChange={(event) => setMessage(event.currentTarget.value)} />
+          </label>
+          <label className="block">
+            <T>Routine start step</T>
+            <Input
+              type="number"
+              min={1}
+              value={startStep}
+              onChange={(event) => setStartStep(event.currentTarget.value)}
+            />
+          </label>
+          {!validStep ? (
+            <p role="alert">
+              <T>Enter a positive whole step number.</T>
+            </p>
+          ) : null}
+          {!canLaunch ? (
+            <p>
+              <T>You do not have permission to launch Agents or Routines.</T>
+            </p>
+          ) : null}
+          {catalog.data?.agents.map((agent) => (
+            <div key={agent.name} className="border-t py-2">
+              <div className="flex items-center gap-2">
+                <strong>{agent.name}</strong>
+                <Button
+                  size="xs"
+                  variant="outline"
+                  disabled={busy || !canLaunch || !!agent.disabledReason}
+                  onClick={() => void launchAgent(agent.name)}
+                >
+                  <T>Launch Agent</T>
+                </Button>
+              </div>
+              {agent.description ? <p>{agent.description}</p> : null}
+              {agent.disabledReason ? <p>{agent.disabledReason}</p> : null}
+              {agent.routines.map((routine) => (
+                <div key={routine.name} className="ml-3 py-1">
+                  <div className="flex items-center gap-2">
+                    <span>{routine.name}</span>
+                    <Button
+                      size="xs"
+                      variant="outline"
+                      disabled={
+                        busy ||
+                        !canLaunch ||
+                        !validStep ||
+                        !!agent.disabledReason ||
+                        !!routine.disabledReason
+                      }
+                      onClick={() => void launchAgent(agent.name, routine.name)}
+                    >
+                      <T>Start Routine</T>
+                    </Button>
+                  </div>
+                  {routine.description ? <p>{routine.description}</p> : null}
+                  {routine.disabledReason ? <p>{routine.disabledReason}</p> : null}
+                </div>
+              ))}
+            </div>
+          ))}
+          {live.error ? <p role="alert">{live.error}</p> : null}
+          {live.data && live.data.invocations.length > 0 ? (
+            <h3>
+              <T>Routine history</T>
+            </h3>
+          ) : null}
+          {live.data?.invocations.map((invocation) => (
+            <div key={invocation.invocationId} className="border-t py-2">
+              <strong>
+                {invocation.profileName} / {invocation.commandName}
+              </strong>{" "}
+              · {statusLabel(invocation.status)}
+              {invocation.status === "queued" || invocation.status === "running" ? (
+                <Button
+                  size="xs"
+                  variant="outline"
+                  disabled={busy || !canStop}
+                  onClick={() => void stopRoutine(invocation)}
+                >
+                  <T>Stop Routine</T>
+                </Button>
+              ) : null}
+              {!canStop && (invocation.status === "queued" || invocation.status === "running") ? (
+                <p>
+                  <T>You do not have permission to stop this Routine.</T>
+                </p>
+              ) : null}
+              <ul>
+                {invocation.items.map((item) => (
+                  <li key={item.step}>
+                    {item.step} / {invocation.totalSteps}: {statusLabel(item.status)}
+                    {item.outcome ? ` · ${statusLabel(item.outcome)}` : null}
+                    {item.runId ? ` · ${item.runId}` : null}
+                    {item.resultRunId && item.resultRunId !== item.runId
+                      ? ` · ${item.resultRunId}`
+                      : null}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ))}
+          {busy ? (
+            <p role="status">
+              <T>Working…</T>
+            </p>
+          ) : null}
+          {error ? <p role="alert">{error}</p> : null}
+        </div>
+      ) : null}
+    </div>
+  );
+}

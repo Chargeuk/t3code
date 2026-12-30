@@ -1278,18 +1278,29 @@ export function acpMcpContext(
   deferMcpTools: boolean | "proxy" | undefined,
   callLauncher: string | undefined,
   resolveCommand: (server: string, command: string) => string = (_server, command) => command,
+  profileServers: ReadonlyArray<ResolvedMcpServer> = [],
 ): AcpMcpContext {
   if (session === undefined) {
-    return { servers: [], acpServers: [], httpServers: [] };
+    const servers = acpUserMcpServers(profileServers, resolveCommand);
+    return { servers, acpServers: servers, httpServers: servers };
   }
   const exposure = mcpToolExposureMode(deferMcpTools);
   const bridgeToolExposure = exposure === "deferred-proxy" ? exposure : undefined;
   // Both lists carry them: an agent that takes T3's server over ACP or HTTP
   // gets only that list, so the user's servers would otherwise be lost.
-  const userServers = acpUserMcpServers(session.tools?.servers ?? [], resolveCommand);
+  const configuredServers = session.tools?.servers ?? [];
+  const sourceServers = [
+    ...configuredServers,
+    ...profileServers.filter(
+      (server) =>
+        !configuredServers.some((configured) => configured.name === server.name) &&
+        !session.tools?.disabledAgentMcpServers?.includes(server.name) &&
+        server.name !== "t3-code",
+    ),
+  ];
+  const userServers = acpUserMcpServers(sourceServers, resolveCommand);
   // The MCP gateway serves servers T3 signed in to at `<endpoint>/up/<name>`, with the session's
   // own bearer. Agents without HTTP MCP drop those, so they reach them through the stdio bridge.
-  const sourceServers = session.tools?.servers ?? [];
   const isRouted = (server: ResolvedMcpServer) =>
     isGatewayRoutedHttpMcpServer(server, session.endpoint);
   const bridgedUserServers: ReadonlyArray<EffectAcpSchema.McpServer> = [
@@ -1372,6 +1383,8 @@ interface AcpDeliveredInstructions {
   readonly instructions?: AcpInstructionDelivery;
   readonly runtimeInstructions?: AcpInstructionDelivery;
 }
+
+const encodeProfileJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 
 const instructionDigest = (text: string) =>
   NodeCrypto.createHash("sha256").update(text).digest("base64url");
@@ -2876,10 +2889,19 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
     threadId: ThreadId | null,
     cwd: string,
     workspaceEnvironment: NodeJS.ProcessEnv,
+    profileServers: ReadonlyArray<ResolvedMcpServer> = [],
   ) =>
     threadId === null
       ? Effect.succeed(
-          acpMcpContext(undefined, self, flavor.mcpOverHttp, flavor.deferMcpTools, callLauncher),
+          acpMcpContext(
+            undefined,
+            self,
+            flavor.mcpOverHttp,
+            flavor.deferMcpTools,
+            callLauncher,
+            undefined,
+            profileServers,
+          ),
         )
       : Effect.gen(function* () {
           const session = yield* McpProviderSession.withCommandsOnFirstUse(
@@ -2901,6 +2923,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             flavor.deferMcpTools,
             callLauncher,
             (server, command) => commands.get(server) ?? command,
+            profileServers,
           );
         });
   const driver = flavor.driver;
@@ -2933,10 +2956,17 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
         // process the session starts: the agent, and the terminals it asks for.
         const workspaceEnvironment = ProviderAdapter.runtimePolicyEnvironment(input.runtimePolicy);
         const sessionCwd = input.runtimePolicy.cwd ?? process.cwd();
+        let currentProfile = input.profile;
+        let activeMcpProfile = encodeProfileJson(input.profile?.mcpServers ?? []);
         const readSessionMcpContext = (threadId: ThreadId | null) =>
           Object.keys(workspaceEnvironment).length === 0
-            ? readMcpContext(threadId, sessionCwd, workspaceEnvironment)
-            : readMcpContext(threadId, sessionCwd, workspaceEnvironment).pipe(
+            ? readMcpContext(threadId, sessionCwd, workspaceEnvironment, currentProfile?.mcpServers)
+            : readMcpContext(
+                threadId,
+                sessionCwd,
+                workspaceEnvironment,
+                currentProfile?.mcpServers,
+              ).pipe(
                 Effect.map((context): AcpMcpContext => ({
                   ...context,
                   processEnvironment: { ...context.processEnvironment, ...workspaceEnvironment },
@@ -10398,6 +10428,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             yield* reportStartupPhase(undefined);
             yield* Ref.set(activeSessionId, candidate.sessionId);
             yield* setActiveSessionSetup(candidate);
+            activeMcpProfile = encodeProfileJson(currentProfile?.mcpServers ?? []);
             yield* clearConversationState;
           },
         );
@@ -12204,7 +12235,17 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           // while the prompt is prepared still resends the notes in this prompt.
           yield* restoreDeliveredInstructions(sessionId, turnInput.providerThread);
           const delivered = (yield* Ref.get(deliveredInstructions)).get(sessionId);
-          const instructionsDigest = instructionStateDigest(instructionState);
+          const trustedInstructions =
+            turnInput.profile?.trustedInstructions ?? input.profile?.trustedInstructions ?? [];
+          const instructionsDigest =
+            trustedInstructions.length === 0
+              ? instructionStateDigest(instructionState)
+              : instructionDigest(
+                  encodeProfileJson([
+                    instructionStateDigest(instructionState),
+                    trustedInstructions,
+                  ]),
+                );
           const hasInstructions =
             delivered?.instructions?.landed === true &&
             delivered.instructions.digest === instructionsDigest;
@@ -12220,6 +12261,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             : t3AcpPromptWithInstructions({
                 prompt: messageText,
                 state: instructionState,
+                ...(trustedInstructions.length === 0 ? {} : { trustedInstructions }),
                 ...(!hasInstructions || compactionMarker !== undefined
                   ? {}
                   : { previousState: instructionState }),
@@ -12734,6 +12776,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 reason: "previous_turn_active",
               });
             }
+            currentProfile = turnInput.profile;
             useProviderThreadIdentity(turnInput.providerThread);
             // load/resume can invoke client methods; install the incoming policy before activation.
             latestRuntimePolicy = turnInput.runtimePolicy;
@@ -12758,12 +12801,15 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               turnInput.threadId,
             );
             const needsSessionActivation =
-              (yield* Ref.get(activeSessionId)) !== requestedSessionId || restartAfterInterrupt;
+              (yield* Ref.get(activeSessionId)) !== requestedSessionId ||
+              restartAfterInterrupt ||
+              activeMcpProfile !== encodeProfileJson(currentProfile?.mcpServers ?? []);
             if (needsSessionActivation) {
               const activated = yield* activateSession(requestedSessionId, turnInput.threadId);
               yield* Ref.set(activeSessionId, activated.sessionId);
               yield* Ref.set(loadingSessionId, null);
               yield* setActiveSessionSetup(activated);
+              activeMcpProfile = encodeProfileJson(currentProfile?.mcpServers ?? []);
               // An activation reply can lack a usable model list. After a failed configure, the
               // next send activates again instead of reusing that list.
               yield* configureSession(
@@ -13803,6 +13849,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             function* (threadInput: ProviderAdapter.ProviderAdapterEnsureThreadInput) {
               return yield* runtimeTransitionPermit.withPermit(
                 Effect.gen(function* () {
+                  currentProfile = threadInput.profile;
                   const prewarmedId = yield* claimPrewarmedSession(threadInput.threadId);
                   if (
                     prewarmedId === null &&
@@ -13877,6 +13924,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               readonly providerThread: OrchestrationV2ProviderThread;
               readonly modelSelection?: ModelSelection;
               readonly runtimePolicy?: ProviderAdapter.ProviderAdapterRuntimePolicy;
+              readonly profile?: ProviderAdapter.ProviderAdapterProfile;
             }) {
               if (threadInput.providerThread.status === "error") {
                 // A broken turn left this native history unusable; the caller recovers in a fresh session.
@@ -13887,6 +13935,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               }
               return yield* runtimeTransitionPermit.withPermit(
                 Effect.gen(function* () {
+                  currentProfile = threadInput.profile;
                   const sessionId = yield* nativeThreadId(driver, threadInput.providerThread);
                   yield* Ref.set(prewarmedSession, null);
                   const previousItemIdentityVersion = itemIdentityVersion;
@@ -13897,7 +13946,11 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                   const restartAfterInterrupt = yield* restartRuntimeAfterTeardownIfRequired(
                     threadInput.providerThread.appThreadId,
                   ).pipe(Effect.tapError(() => restorePreviousItemIdentity));
-                  if ((yield* Ref.get(activeSessionId)) !== sessionId || restartAfterInterrupt) {
+                  if (
+                    (yield* Ref.get(activeSessionId)) !== sessionId ||
+                    restartAfterInterrupt ||
+                    activeMcpProfile !== encodeProfileJson(currentProfile?.mcpServers ?? [])
+                  ) {
                     yield* Ref.set(snapshot, emptySnapshotState());
                     const activated = yield* activateSession(
                       sessionId,
@@ -13906,6 +13959,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                     yield* Ref.set(activeSessionId, activated.sessionId);
                     yield* Ref.set(loadingSessionId, null);
                     yield* setActiveSessionSetup(activated);
+                    activeMcpProfile = encodeProfileJson(currentProfile?.mcpServers ?? []);
                     const nextSelection = threadInput.modelSelection ?? input.modelSelection;
                     const nextRuntimePolicy = threadInput.runtimePolicy ?? input.runtimePolicy;
                     yield* configureSession(activated, nextSelection, nextRuntimePolicy).pipe(
@@ -14728,10 +14782,12 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                     driver,
                     forkInput.sourceProviderThread,
                   );
+                  currentProfile = forkInput.profile;
                   const mcpContext = yield* readMcpContext(
                     forkInput.targetThreadId,
                     sessionCwd,
                     workspaceEnvironment,
+                    currentProfile?.mcpServers,
                   );
                   prepareTerminalEnvironment(mcpContext.processEnvironment);
                   const forked = yield* runtime.forkSession(
@@ -14745,6 +14801,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                   );
                   yield* Ref.set(activeSessionId, forked.sessionId);
                   yield* setActiveSessionSetup(forked);
+                  activeMcpProfile = encodeProfileJson(currentProfile?.mcpServers ?? []);
                   yield* Ref.set(activeSelection, null);
                   yield* Ref.set(activeInteractionMode, null);
                   itemIdentityVersion = 2;

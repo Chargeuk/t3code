@@ -155,6 +155,7 @@ export function t3AcpPromptWithInstructions(input: {
   readonly prompt: string;
   readonly state: T3AcpInstructionState;
   readonly previousState?: T3AcpInstructionState;
+  readonly trustedInstructions?: ReadonlyArray<string>;
 }): string {
   if (
     input.previousState?.interactionMode === input.state.interactionMode &&
@@ -165,10 +166,17 @@ export function t3AcpPromptWithInstructions(input: {
   ) {
     return input.prompt;
   }
-  return `${T3_REQUEST_OPEN}${input.prompt}${T3_REQUEST_CLOSE}${signed(t3AcpInstructions(input.state))}${T3_INSTRUCTIONS_CLOSE}`;
+  const guidance = [t3AcpInstructions(input.state), ...(input.trustedInstructions ?? [])].join(
+    "\n\n",
+  );
+  if ((input.trustedInstructions?.length ?? 0) > 0) {
+    return `<user_request lengths="${input.prompt.length},${guidance.length}">\n${input.prompt}${T3_REQUEST_CLOSE}${signed(guidance)}${T3_INSTRUCTIONS_CLOSE}`;
+  }
+  return `${T3_REQUEST_OPEN}${input.prompt}${T3_REQUEST_CLOSE}${signed(guidance)}${T3_INSTRUCTIONS_CLOSE}`;
 }
 
-const T3_PROMPT_START = /^<(?:user_request|t3_code(?:_orchestration)?_instructions)>/;
+const T3_PROMPT_START =
+  /^<(?:user_request(?: lengths="[0-9]+,[0-9]+")?|t3_code(?:_orchestration)?_instructions)>/;
 // Instructions-first: Cursor's envelope, and ACP conversations from before the request went first.
 const T3_PROMPT_INSTRUCTIONS_ENVELOPE =
   /^<t3_code(?:_orchestration)?_instructions>[\s\S]*?<\/t3_code(?:_orchestration)?_instructions>\s*<user_request>(?:\r?\n([\s\S]*)\r?\n|([\s\S]*))<\/user_request>(?=\s*$|\s*<runtime_info>)/d;
@@ -224,9 +232,29 @@ export function mayContainT3PromptInstructions(text: string): boolean {
   return T3_PROMPT_START.test(text) || text.includes(T3_RUNTIME_START);
 }
 
+function namedRequestRange(text: string): readonly [start: number, end: number] | undefined {
+  const header = /^<user_request lengths="(0|[1-9][0-9]*),(0|[1-9][0-9]*)">\n/.exec(text);
+  if (header === null) return undefined;
+  const requestLength = Number(header[1]);
+  const guidanceLength = Number(header[2]);
+  if (!Number.isSafeInteger(requestLength) || !Number.isSafeInteger(guidanceLength))
+    return undefined;
+  const start = header[0].length;
+  const end = start + requestLength;
+  if (!Number.isSafeInteger(end) || !text.startsWith(T3_REQUEST_CLOSE, end)) return undefined;
+  const guidanceStart = end + T3_REQUEST_CLOSE.length;
+  const guidanceEnd = guidanceStart + guidanceLength;
+  if (!Number.isSafeInteger(guidanceEnd) || guidanceEnd > text.length) return undefined;
+  const guidance = text.slice(guidanceStart, guidanceEnd);
+  const block = signed(guidance) + T3_INSTRUCTIONS_CLOSE;
+  if (!text.startsWith(block, guidanceStart)) return undefined;
+  const rest = text.slice(guidanceStart + block.length).trimStart();
+  return rest === "" || isT3RuntimeBlock(rest) ? [start, end] : undefined;
+}
+
 /** Where the user's own text sits in an echoed or replayed prompt; all of `text` when T3 added nothing. */
 export function t3UserTextRange(text: string): readonly [start: number, end: number] {
-  const requestFirst = requestFirstRange(text);
+  const requestFirst = namedRequestRange(text) ?? requestFirstRange(text);
   if (requestFirst !== undefined) return requestFirst;
   const instructionsFirst = T3_PROMPT_INSTRUCTIONS_ENVELOPE.exec(text)?.indices;
   const instructionsFirstRequest = instructionsFirst?.[1] ?? instructionsFirst?.[2];

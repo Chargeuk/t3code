@@ -6,6 +6,7 @@ import * as Path from "effect/Path";
 import * as Migrator from "effect/sql/Migrator";
 import * as SqlClient from "effect/sql/SqlClient";
 
+import AgentRoutines from "./Migrations/003_AgentRoutines.ts";
 import RepositoryKnowledge from "./Migrations/001_RepositoryKnowledge.ts";
 import KnowledgeStoreBinding from "./Migrations/002_KnowledgeStoreBinding.ts";
 
@@ -13,6 +14,7 @@ const migrate = Migrator.make({});
 const loader = Migrator.fromRecord({
   "1_RepositoryKnowledge": RepositoryKnowledge,
   "2_KnowledgeStoreBinding": KnowledgeStoreBinding,
+  "3_AgentRoutines": AgentRoutines,
 });
 
 const layerSetup = Layer.effectDiscard(

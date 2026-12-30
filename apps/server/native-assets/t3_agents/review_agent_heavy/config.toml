@@ -1,0 +1,8 @@
+codeinfo_provider = "codex"
+model = "gpt-6.2-sol"
+model_reasoning_effort = "medium"
+personality = "pragmatic"
+web_search = "disabled"
+
+[features]
+view_image = false

@@ -1539,6 +1539,35 @@ function OpenCommandPaletteDialog(props: {
 
   const actionItems: Array<CommandPaletteActionItem | CommandPaletteSubmenuItem> = [];
 
+  if (
+    currentProject &&
+    previewPanelThreadRef &&
+    currentProjectEnvironmentId &&
+    (paletteRouteTarget?.kind === "draft" ||
+      (paletteRouteTarget?.kind === "server" &&
+        paletteRouteTarget.threadRef.environmentId === previewPanelThreadRef.environmentId &&
+        paletteRouteTarget.threadRef.threadId === previewPanelThreadRef.threadId))
+  ) {
+    actionItems.push({
+      kind: "action",
+      value: "action:agents-and-routines",
+      searchTerms: ["agents", "routines"],
+      title: gt`Agents and Routines`,
+      icon: <SquarePenIcon className={ITEM_ICON_CLASS} />,
+      run: async () => {
+        window.dispatchEvent(
+          new CustomEvent("t3code:open-agent-routines", {
+            detail: {
+              environmentId: currentProjectEnvironmentId,
+              projectId: currentProject.id,
+              threadId: previewPanelThreadRef.threadId,
+            },
+          }),
+        );
+      },
+    });
+  }
+
   if (projects.length > 0) {
     const activeProjectTitle =
       projectPickerEntries.find((entry) => entry.isPreferred)?.group.displayName ??

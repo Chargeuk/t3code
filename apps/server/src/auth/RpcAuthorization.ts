@@ -48,6 +48,9 @@ type WsRpcMethod = RpcGroup.Rpcs<typeof WsRpcGroup>["_tag"];
 
 export const RPC_REQUIRED_SCOPES = {
   ...CLIENT_GUARDED_RPC_SCOPES,
+  [WS_METHODS.agentCatalog]: AuthOrchestrationReadScope,
+  [WS_METHODS.routineProgress]: AuthOrchestrationReadScope,
+  [WS_METHODS.routineSubscribe]: AuthOrchestrationReadScope,
   [WS_METHODS.knowledgeList]: AuthOrchestrationReadScope,
   [WS_METHODS.knowledgeResolve]: AuthOrchestrationReadScope,
   [WS_METHODS.knowledgeWaitTerminal]: AuthOrchestrationReadScope,

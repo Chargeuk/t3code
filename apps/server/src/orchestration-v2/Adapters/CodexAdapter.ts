@@ -175,7 +175,10 @@ import {
   codexDecodedAudioBytes,
   isCodexAudio,
 } from "../../provider/CodexAudio.ts";
-import { buildCodexAdditionalContext } from "../../provider/CodexDeveloperInstructions.ts";
+import {
+  buildCodexAdditionalContext,
+  buildCodexProfileAdditionalContext,
+} from "../../provider/CodexDeveloperInstructions.ts";
 import {
   describeMcpElicitation,
   persistableCodexMcpTool,
@@ -1030,6 +1033,7 @@ export const buildCodexTurnStartParams = Effect.fn("CodexAdapter.buildCodexTurnS
     readonly homeWidgetsAvailable?: boolean;
     readonly subscriptionSharing?: boolean;
     readonly appContext?: ProviderAdapter.ProviderAdapterTurnInput["appContext"];
+    readonly profile?: ProviderAdapter.ProviderAdapterProfile;
     /** Set only for a model that offers Cyber Access; custom models never do. */
     readonly cyberAccess?: { readonly defaultProgram: string | undefined } | undefined;
     /** The user's `model_reasoning_summary` from the Codex config, when set. */
@@ -1083,12 +1087,16 @@ export const buildCodexTurnStartParams = Effect.fn("CodexAdapter.buildCodexTurnS
       workspaceInstructions === ""
         ? undefined
         : { t3_code_workspace: { kind: "application" as const, value: workspaceInstructions } };
+    const profileContext = buildCodexProfileAdditionalContext(
+      input.profile?.trustedInstructions ?? [],
+    );
     const additionalContext =
+      Object.keys(profileContext).length === 0 &&
       t3Context === undefined &&
       workspaceContext === undefined &&
       Object.keys(appContext).length === 0
         ? undefined
-        : { ...t3Context, ...workspaceContext, ...appContext };
+        : { ...t3Context, ...workspaceContext, ...profileContext, ...appContext };
     return yield* decodeCodexTurnStartParams({
       threadId: input.nativeThreadId,
       input: input.codexInput,
@@ -2718,6 +2726,9 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
         const additionalContextByThread = yield* Ref.make(
           new Map<string, NonNullable<CodexTurnStartParams["additionalContext"]>>(),
         );
+        const compactContextByThread = yield* Ref.make(
+          new Map<string, NonNullable<CodexTurnStartParams["additionalContext"]>>(),
+        );
         const threadsAwaitingContextRestore = yield* Ref.make(new Set<string>());
         // Codex 0.171 began keeping additionalContext in the compacted history; restoring it there duplicates it.
         let compactionKeepsAdditionalContext = false;
@@ -2728,7 +2739,14 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
         // when it changes. Restore after turn/completed: items injected mid-turn make the turn sample again.
         const restoreAdditionalContext = Effect.fn("CodexAdapter.restoreAdditionalContext")(
           function* (threadId: string) {
-            const context = (yield* Ref.get(additionalContextByThread)).get(threadId);
+            const compactContext = yield* Ref.modify(compactContextByThread, (current) => {
+              const next = new Map(current);
+              const context = next.get(threadId);
+              next.delete(threadId);
+              return [context, next] as const;
+            });
+            const previousContext = (yield* Ref.get(additionalContextByThread)).get(threadId);
+            const context = compactContext ?? previousContext;
             if (!context) return;
             yield* client.request("thread/inject_items", {
               threadId,
@@ -2751,6 +2769,13 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                     },
               ),
             });
+            if (compactContext) {
+              yield* Ref.update(additionalContextByThread, (current) =>
+                current.get(threadId) === previousContext
+                  ? new Map(current).set(threadId, compactContext)
+                  : current,
+              );
+            }
           },
           Effect.timeout("10 seconds"),
           Effect.catch((cause) =>
@@ -9200,6 +9225,13 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               next.delete(payload.threadId);
               return [true, next] as const;
             });
+            if (!compacted || compactionKeepsAdditionalContext) {
+              yield* Ref.update(compactContextByThread, (current) => {
+                const next = new Map(current);
+                next.delete(payload.threadId);
+                return next;
+              });
+            }
             if (compacted && !compactionKeepsAdditionalContext)
               // Fork requests off the notification reader so it can read their responses.
               yield* restoreAdditionalContext(payload.threadId).pipe(
@@ -9647,6 +9679,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               codexInput,
               runtimePolicy: turnInput.runtimePolicy,
               modelSelection: turnInput.modelSelection,
+              ...(turnInput.profile === undefined ? {} : { profile: turnInput.profile }),
               hasT3Mcp: mcpSession !== undefined,
               agentFeedback: turnInput.agentFeedback ?? "off",
               browserToolsAvailable: mcpSession?.browserToolsAvailable ?? true,
@@ -10487,17 +10520,73 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           compactThread: Effect.fn("CodexAdapter.compactThread")(
             function* (turnInput) {
               const threadId = yield* getNativeThreadId(turnInput.providerThread);
+              const previousContext = (yield* Ref.get(additionalContextByThread)).get(threadId);
+              if (
+                !compactionKeepsAdditionalContext &&
+                (turnInput.profile !== undefined || previousContext)
+              ) {
+                const mcpSession = yield* mcpSessions.read(turnInput.threadId);
+                const models =
+                  adapterOptions.models === undefined ? [] : yield* adapterOptions.models;
+                const params = yield* buildCodexTurnStartParams({
+                  nativeThreadId: threadId,
+                  codexInput: [],
+                  runtimePolicy: turnInput.runtimePolicy,
+                  modelSelection: turnInput.modelSelection,
+                  models,
+                  ...(turnInput.profile === undefined ? {} : { profile: turnInput.profile }),
+                  hasT3Mcp: mcpSession !== undefined,
+                  agentFeedback: turnInput.agentFeedback ?? "off",
+                  browserToolsAvailable: mcpSession?.browserToolsAvailable ?? true,
+                  deviceToolsAvailable: mcpSession?.capabilities?.has("device") ?? false,
+                  homeWidgetsAvailable: Option.exists(
+                    yield* Effect.serviceOption(FeatureFlags.FeatureFlags),
+                    (flags) => flags.homeWidgets,
+                  ),
+                  subscriptionSharing: adapterOptions.resolveRuntime !== undefined,
+                });
+                const profileContext = buildCodexProfileAdditionalContext(
+                  turnInput.profile?.trustedInstructions ?? [],
+                );
+                const context =
+                  previousContext === undefined
+                    ? params.additionalContext
+                    : {
+                        ...Object.fromEntries(
+                          Object.entries(previousContext).filter(
+                            ([key]) => !key.startsWith("t3_code_profile_"),
+                          ),
+                        ),
+                        ...profileContext,
+                      };
+                yield* Ref.update(compactContextByThread, (current) => {
+                  const next = new Map(current);
+                  if (context) next.set(threadId, context);
+                  else next.delete(threadId);
+                  return next;
+                });
+              }
               yield* Ref.update(pendingRootTurns, (current) =>
                 new Map(current).set(threadId, { turnInput }),
               );
               // Clear on interruption; a late turn/started must not be adopted after an interrupted start.
               yield* client.request("thread/compact/start", { threadId }).pipe(
                 Effect.onError(() =>
-                  Ref.update(pendingRootTurns, (current) => {
-                    const next = new Map(current);
-                    next.delete(threadId);
-                    return next;
-                  }),
+                  Effect.all(
+                    [
+                      Ref.update(pendingRootTurns, (current) => {
+                        const next = new Map(current);
+                        next.delete(threadId);
+                        return next;
+                      }),
+                      Ref.update(compactContextByThread, (current) => {
+                        const next = new Map(current);
+                        next.delete(threadId);
+                        return next;
+                      }),
+                    ],
+                    { discard: true },
+                  ),
                 ),
               );
             },

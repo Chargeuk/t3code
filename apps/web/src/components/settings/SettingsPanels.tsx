@@ -1,5 +1,5 @@
 import { scopedIdleCompaction } from "@t3tools/client-runtime/provider-advanced";
-import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import { errorDisplayMessage, thrownErrorMessage } from "@t3tools/client-runtime/errors";
 
 import { useAtomValue } from "@effect/atom-react";
 import { NotificationSettings } from "./NotificationSettings";
@@ -15,6 +15,11 @@ import { CheckIcon } from "lucide-react";
 import { msg, T, useGT, useMessages, plural, part, type Msg } from "gt-react";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { useRef, useState } from "react";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { isManagedSettingPath } from "@t3tools/contracts/managedPolicy";
+import { serverEnvironment } from "../../state/server";
+import { useAtomCommand } from "../../state/use-atom-command";
+import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import type { DesktopUpdateChannel } from "@t3tools/contracts/ipc";
 import { ProviderDriverKind, type ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import {
@@ -2664,6 +2669,73 @@ function AgentFeedbackRow() {
   );
 }
 
+function CodeInfoCatalogSetting({
+  environmentId,
+  managed,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly managed: boolean;
+}) {
+  const gt = useGT();
+  const m = useMessages();
+  const [draft, setDraft] = useState("");
+  const [pending, setPending] = useState(false);
+  const canUpdate = useAtomValue(serverEnvironment.updateSettings.permissionAtom(environmentId));
+  const update = useAtomCommand(serverEnvironment.updateSettings, {
+    label: "save CodeInfo2 catalog location",
+  });
+  const save = async (path: string) => {
+    setPending(true);
+    const result = await update({
+      environmentId,
+      input: { patch: { codeinfoAgentCatalogRoot: path } },
+    });
+    setPending(false);
+    if (result._tag === "Failure") {
+      toastManager.add({
+        type: "error",
+        title: gt`Could not save agent catalog`,
+        description:
+          errorDisplayMessage(squashAtomCommandFailure(result), m) ??
+          gt`The environment request failed.`,
+      });
+    } else {
+      setDraft("");
+    }
+  };
+  const disabled = !canUpdate || managed || pending;
+  return (
+    <SettingsRow
+      title={gt`CodeInfo2 agent catalog`}
+      description={gt`Optionally set a catalog directory on this environment. The saved path is private and is not displayed here.`}
+      control={
+        <div className="flex flex-wrap items-center gap-2">
+          <Input
+            size="sm"
+            className="w-full sm:w-72"
+            dir="ltr"
+            value={draft}
+            onChange={(event) => setDraft(event.target.value)}
+            disabled={disabled}
+            spellCheck={false}
+            aria-label={gt`CodeInfo2 catalog directory`}
+          />
+          <Button
+            size="sm"
+            disabled={disabled || !draft.trim()}
+            onClick={() => void save(draft.trim())}
+          >
+            <T>Save</T>
+          </Button>
+          <Button size="sm" variant="outline" disabled={disabled} onClick={() => void save("")}>
+            <T>Clear</T>
+          </Button>
+        </div>
+      }
+    />
+  );
+}
+
 export function MaintenanceSettingsPanel() {
   const subsection = useSettingsSubsection();
   const setting = useSearchableSetting();
@@ -2778,6 +2850,19 @@ export function MaintenanceSettingsPanel() {
           }
         />
       </SettingsSection>
+
+      {scope.kind === "environment" && environmentId !== null && environment?.serverConfig ? (
+        <SettingsSection title={gt`Agent catalog`}>
+          <CodeInfoCatalogSetting
+            key={environmentId}
+            environmentId={environmentId}
+            managed={isManagedSettingPath(
+              environment.serverConfig.managedPolicy,
+              "codeinfoAgentCatalogRoot",
+            )}
+          />
+        </SettingsSection>
+      ) : null}
 
       <StorageCleanupSections />
 

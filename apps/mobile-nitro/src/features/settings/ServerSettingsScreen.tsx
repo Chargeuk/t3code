@@ -1,3 +1,6 @@
+import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
+import { useAtomValue } from "@effect/atom-react";
 import { useEnvironmentSymbol } from "../../state/environmentSymbol.ts";
 import {
   T3_TOOLS_TITLE,
@@ -57,6 +60,7 @@ import { alert, dismissKeyboard, prompt } from "../../ui/uikit.ts";
 import { MERGE_METHOD_LABELS } from "../pull-requests/pullRequestPresentation.ts";
 import {
   ChoiceMenuRow,
+  FieldRow,
   Note,
   ScopedToggleRow,
   SETTINGS_SECTION_GAP,
@@ -1127,6 +1131,12 @@ function MaintenanceSections(props: {
           ))}
         </GroupedSection>
       )}
+      {!props.projectSelected && props.targets.length === 1 && props.targets[0] ? (
+        <CodeInfoCatalogSetting
+          key={props.targets[0].environmentId}
+          environment={props.targets[0]}
+        />
+      ) : null}
       <GroupedSection title={m(msg("Updates"))}>
         {props.toggle(
           "enableProviderUpdateChecks",
@@ -1219,6 +1229,66 @@ function AgentFeedbackSection(props: {
           })
         }
       />
+    </GroupedSection>
+  );
+}
+
+function CodeInfoCatalogSetting({ environment }: { readonly environment: SettingsTarget }) {
+  const m = useMessages();
+  const [draft, setDraft] = useState("");
+  const [inputKey, setInputKey] = useState(0);
+  const [pending, setPending] = useState(false);
+  const canUpdate = useAtomValue(
+    serverEnvironment.updateSettings.permissionAtom(environment.environmentId),
+  );
+  const managed = isManagedSettingPath(
+    environment.serverConfig.managedPolicy,
+    "codeinfoAgentCatalogRoot",
+  );
+  const save = async (path: string) => {
+    setPending(true);
+    const result = await runAtomCommand(appAtomRegistry, serverEnvironment.updateSettings, {
+      environmentId: environment.environmentId,
+      input: { patch: { codeinfoAgentCatalogRoot: path } },
+    });
+    setPending(false);
+    if (result._tag === "Failure") {
+      alert(
+        m(msg("Could not save agent catalog")),
+        errorDisplayMessage(squashAtomCommandFailure(result), m) ??
+          m(msg("The environment request failed.")),
+      );
+    } else {
+      setDraft("");
+      setInputKey((key) => key + 1);
+    }
+  };
+  const disabled = !canUpdate || managed || pending;
+  return (
+    <GroupedSection
+      title={m(msg`Agent catalog · ${{ label: environment.label }}`)}
+      footer={m(
+        msg(
+          "Optionally set a catalog directory on this environment. The saved path is private and is not displayed here.",
+        ),
+      )}
+    >
+      <FieldRow
+        key={inputKey}
+        label={m(msg("CodeInfo2 catalog directory"))}
+        defaultValue=""
+        onChange={setDraft}
+        disabled={disabled}
+        verbatim
+      />
+      <View layout={{ flexDirection: "row", gap: 8, paddingLeft: 16, paddingBottom: 12 }}>
+        <Button
+          label={m(msg("Save"))}
+          disabled={disabled || !draft.trim()}
+          onPress={() => void save(draft.trim())}
+        />
+        <Button label={m(msg("Clear"))} disabled={disabled} onPress={() => void save("")} />
+      </View>
     </GroupedSection>
   );
 }

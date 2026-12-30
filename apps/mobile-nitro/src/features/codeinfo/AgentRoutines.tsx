@@ -1,0 +1,198 @@
+import { useAtomValue } from "@effect/atom-react";
+import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import { runAtomCommand, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
+import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { RoutineItemStatus, RoutineStatus } from "@t3tools/contracts/codeinfo/agents";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import { msg } from "gt-i18n";
+import { useState } from "react";
+import { ScrollView, ScrollViewContent, Text, View } from "nitro-ui-renderer";
+
+import { m as mNow, useMessages } from "../../i18n/messages.ts";
+import { agentsEnvironment } from "../../state/codeinfo/agents.ts";
+import { appAtomRegistry } from "../../state/registry.ts";
+import { Button } from "../../ui/Button.tsx";
+import { useTheme } from "../../ui/theme.ts";
+import { alert } from "../../ui/uikit.ts";
+
+type Props = {
+  readonly environmentId: EnvironmentId;
+  readonly projectId: ProjectId;
+  readonly threadId: ThreadId;
+};
+
+const statusLabels = {
+  queued: msg("Queued"),
+  running: msg("Running"),
+  completed: msg("Completed"),
+  failed: msg("Failed"),
+  stopped: msg("Stopped"),
+  pending: msg("Pending"),
+  skipped: msg("Skipped"),
+} satisfies Record<RoutineStatus | RoutineItemStatus, string>;
+
+const outcomeLabels = {
+  success: msg("Success"),
+  warning: msg("Warning"),
+  failure: msg("Failure"),
+  skipped: msg("Skipped"),
+};
+
+export function AgentRoutines(props: Props) {
+  const [open, setOpen] = useState(false);
+  const m = useMessages();
+  return (
+    <View>
+      <Button
+        tone="text"
+        compact
+        label={open ? m(msg("Hide Routines")) : m(msg("Routine history"))}
+        onPress={() => setOpen(!open)}
+      />
+      {open ? <RoutineHistory {...props} /> : null}
+    </View>
+  );
+}
+
+export function AgentCatalog(props: {
+  readonly environmentId: EnvironmentId;
+  readonly projectId: ProjectId;
+}) {
+  const [open, setOpen] = useState(false);
+  const m = useMessages();
+  return (
+    <View>
+      <Button
+        tone="text"
+        compact
+        label={open ? m(msg("Hide Agents")) : m(msg("Browse Agents and Routines"))}
+        onPress={() => setOpen(!open)}
+      />
+      {open ? <CatalogContents {...props} /> : null}
+    </View>
+  );
+}
+
+function CatalogContents({
+  environmentId,
+  projectId,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly projectId: ProjectId;
+}) {
+  const m = useMessages();
+  const theme = useTheme();
+  const result = useAtomValue(
+    agentsEnvironment.agentCatalog({ environmentId, input: { projectId } }),
+  );
+  const catalog = AsyncResult.getOrElse(result, () => null);
+  return (
+    <ScrollView contentInsetAdjustmentBehavior="never" layout={{ height: 200 }}>
+      <ScrollViewContent layout={{ gap: 6, paddingLeft: 12, paddingRight: 12, paddingBottom: 8 }}>
+        {result._tag === "Failure" ? (
+          <Text color={theme.danger}>{m(msg("Could not load Agents and Routines."))}</Text>
+        ) : null}
+        {catalog === null && result._tag !== "Failure" ? (
+          <Text color={theme.muted}>{m(msg("Loading Agents…"))}</Text>
+        ) : null}
+        {catalog?.agents.length === 0 ? (
+          <Text color={theme.muted}>{m(msg("No Agents available."))}</Text>
+        ) : null}
+        {catalog?.agents.map((agent) => (
+          <View key={agent.name} layout={{ gap: 2 }}>
+            <Text color={theme.foreground}>{agent.name}</Text>
+            {agent.description ? <Text color={theme.secondary}>{agent.description}</Text> : null}
+            {agent.disabledReason ? <Text color={theme.danger}>{agent.disabledReason}</Text> : null}
+            {agent.routines.map((routine) => (
+              <View key={routine.name} layout={{ paddingLeft: 12 }}>
+                <Text color={theme.secondary}>{routine.name}</Text>
+                {routine.description ? (
+                  <Text color={theme.muted}>{routine.description}</Text>
+                ) : null}
+                {routine.disabledReason ? (
+                  <Text color={theme.danger}>{routine.disabledReason}</Text>
+                ) : null}
+              </View>
+            ))}
+          </View>
+        ))}
+      </ScrollViewContent>
+    </ScrollView>
+  );
+}
+
+function RoutineHistory({ environmentId, projectId, threadId }: Props) {
+  const m = useMessages();
+  const theme = useTheme();
+  const result = useAtomValue(
+    agentsEnvironment.routineLive({ environmentId, input: { projectId, threadId } }),
+  );
+  const canStop = useAtomValue(agentsEnvironment.routineStop.permissionAtom(environmentId));
+  const snapshot = AsyncResult.getOrElse(result, () => null);
+  const [stopping, setStopping] = useState<string | null>(null);
+  return (
+    <ScrollView contentInsetAdjustmentBehavior="never" layout={{ height: 200 }}>
+      <ScrollViewContent layout={{ gap: 8, paddingLeft: 12, paddingRight: 12, paddingBottom: 8 }}>
+        {result._tag === "Failure" ? (
+          <Text color={theme.danger}>{m(msg("Could not load Routine history."))}</Text>
+        ) : null}
+        {snapshot === null && result._tag !== "Failure" ? (
+          <Text color={theme.muted}>{m(msg("Loading Routines…"))}</Text>
+        ) : null}
+        {snapshot?.invocations.length === 0 ? (
+          <Text color={theme.muted}>{m(msg("No Routines in this thread."))}</Text>
+        ) : null}
+        {snapshot?.invocations.map((invocation) => (
+          <View key={invocation.invocationId} layout={{ gap: 4 }}>
+            <Text color={theme.foreground}>
+              {invocation.profileName} / {invocation.commandName}
+            </Text>
+            <Text color={theme.secondary}>
+              {m(statusLabels[invocation.status])} · {invocation.invocationId}
+            </Text>
+            {invocation.items.map((item) => (
+              <Text key={item.step} color={theme.secondary}>
+                {m(msg`Step ${{ step: item.step }}`)}: {m(statusLabels[item.status])}
+                {item.outcome === null ? "" : ` · ${m(outcomeLabels[item.outcome])}`}
+              </Text>
+            ))}
+            {(invocation.status === "queued" || invocation.status === "running") && canStop ? (
+              <Button
+                compact
+                tone="text"
+                label={m(msg("Stop Routine"))}
+                disabled={stopping !== null}
+                onPress={() => {
+                  if (stopping !== null) return;
+                  setStopping(invocation.invocationId);
+                  void runAtomCommand(
+                    appAtomRegistry,
+                    agentsEnvironment.routineStop,
+                    {
+                      environmentId,
+                      input: { projectId, threadId, invocationId: invocation.invocationId },
+                    },
+                    { reportFailure: false },
+                  ).then((outcome) => {
+                    setStopping(null);
+                    if (outcome._tag === "Failure")
+                      alert(
+                        mNow(msg("Could not stop Routine")),
+                        errorDisplayMessage(squashAtomCommandFailure(outcome), mNow) ??
+                          mNow(msg("Try again.")),
+                      );
+                    else if (!outcome.value.applied)
+                      alert(
+                        mNow(msg("Could not stop Routine")),
+                        mNow(msg("This Routine is no longer running.")),
+                      );
+                  });
+                }}
+              />
+            ) : null}
+          </View>
+        ))}
+      </ScrollViewContent>
+    </ScrollView>
+  );
+}

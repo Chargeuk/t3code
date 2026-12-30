@@ -1,3 +1,4 @@
+import { AgentRoutinesPanel } from "../codeinfo/AgentRoutines";
 import { LegendList, type LegendListRef } from "@legendapp/list/react-native";
 import { useAtomValue } from "@effect/atom-react";
 import { uuidv4 } from "../../lib/uuid";
@@ -272,6 +273,8 @@ export function CommandPalette(props: {
   const [now] = useState(() => Date.now());
   const [selection, setSelection] = useState<string | null>(null);
   const [visible, setVisible] = useState(true);
+  const [agentPanel, setAgentPanel] = useState<NonNullable<typeof activeThread> | null>(null);
+  const pendingAgentPanel = useRef<NonNullable<typeof activeThread> | null>(null);
   const pendingAction = useRef<(() => void) | null>(null);
   const closing = useRef(false);
   const inputRef = useRef<TextInputInstance>(null);
@@ -481,6 +484,14 @@ export function CommandPalette(props: {
       });
     }
     if (activeThreadRef) {
+      if (activeThread)
+        actions.push({
+          key: "agentRoutines",
+          kind: "action",
+          title: gt`Agents and Routines`,
+          searchTerms: ["agents", "routines"],
+          run: () => {},
+        });
       const threadActions = [
         ["files", gt`Go to file`, ["open", "files", "browse", "search"]],
         ["agents", gt`Agents`, ["subagents", "agents", "workers"]],
@@ -725,6 +736,10 @@ export function CommandPalette(props: {
     if (dismissed.current) return;
     dismissed.current = true;
     // Present navigation sheets only after UIKit has dismissed this modal.
+    if (pendingAgentPanel.current !== null) {
+      setAgentPanel(pendingAgentPanel.current);
+      return;
+    }
     props.onClose();
     pendingAction.current?.();
   };
@@ -745,6 +760,13 @@ export function CommandPalette(props: {
     dismissFallback.current = setTimeout(handleDismissed, 400);
   }
 
+  function selectResult(item: CommandPaletteResult) {
+    if (item.key === "agentRoutines" && activeThread) {
+      pendingAgentPanel.current = activeThread;
+      close();
+    } else close(() => runResult(item));
+  }
+
   function onCommand(command: HardwareKeyboardCommand) {
     if (command === "commandPalette" || command === "paletteDismiss") {
       close();
@@ -755,9 +777,19 @@ export function CommandPalette(props: {
       );
     } else {
       const item = results[threadJumpIndex(command)];
-      if (item) close(() => runResult(item));
+      if (item) selectResult(item);
     }
   }
+
+  if (agentPanel)
+    return (
+      <AgentRoutinesPanel
+        environmentId={agentPanel.environmentId}
+        projectId={agentPanel.projectId}
+        threadId={agentPanel.id}
+        onClose={props.onClose}
+      />
+    );
 
   return (
     <Modal
@@ -825,7 +857,7 @@ export function CommandPalette(props: {
                     submitBehavior="submit"
                     onSubmitEditing={() => {
                       const item = results[selectedIndex];
-                      if (item) close(() => runResult(item));
+                      if (item) selectResult(item);
                     }}
                   />
                 </View>
@@ -877,7 +909,7 @@ export function CommandPalette(props: {
                       selected={item.key === selectedKey}
                       searchMatch={item.fromMessages ? contentMatchByKey.get(item.key) : undefined}
                       searchQuery={search.query}
-                      onSelect={() => close(() => runResult(item))}
+                      onSelect={() => selectResult(item)}
                     />
                   </>
                 )}

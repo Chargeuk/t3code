@@ -136,6 +136,8 @@ export interface ThreadLaunchInput {
   readonly group?: ThreadGroup;
   readonly workspaceStrategy: ThreadLaunchWorkspaceStrategy;
   readonly initialMessage?: ThreadLaunchInitialMessage;
+  /** Server-only work after acceptance, before this attempt schedules preparation. */
+  readonly onAccepted?: (threadId: ThreadId, replayed: boolean) => Effect.Effect<void, Error>;
   readonly importedNativeThread?: {
     readonly ref: {
       readonly driver: ProviderDriverKind;
@@ -1853,6 +1855,12 @@ const make = Effect.gen(function* () {
             threadId,
           )("Initial message was accepted without a durable run.");
         }
+      }
+
+      if (input.onAccepted !== undefined) {
+        yield* input
+          .onAccepted(threadId, Option.isSome(launchReceipt) || claimed.replayed === true)
+          .pipe(Effect.mapError(mapError(input, "verify-thread", threadId)));
       }
 
       // Fork preparation before the full projection read; it is only part of the reply.

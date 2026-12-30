@@ -62,6 +62,7 @@ import { useIOSChromePosture } from "../../ui/chromePosture.ts";
 import { useTheme } from "../../ui/theme.ts";
 import { alert, dismissKeyboard } from "../../ui/uikit.ts";
 import { changeRequestTermKind } from "../pull-requests/pullRequestPresentation.ts";
+import { AgentCatalog } from "../codeinfo/AgentRoutines.tsx";
 import { Composer } from "../thread/Composer.tsx";
 import { useNewChatContext } from "./newChatContext.ts";
 import { ProjectCloneBanner } from "./ProjectCloneBanner.tsx";
@@ -535,6 +536,13 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
         {cloning ? <ProjectCloneBanner clone={clone} project={project} /> : null}
         {/* The composer stacks this 6pt above the bar; apps/mobile leaves 4. */}
         <View layout={{ paddingLeft: 7, paddingRight: 7, marginBottom: -2 }}>
+          {environmentId !== null ? (
+            <AgentCatalog
+              key={`${environmentId}:${project.id}`}
+              environmentId={environmentId}
+              projectId={project.id}
+            />
+          ) : null}
           {editing ? contextControls : null}
           {isScratchDraft ? null : workspaceControls}
         </View>

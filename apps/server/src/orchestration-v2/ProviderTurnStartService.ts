@@ -503,6 +503,7 @@ const startFailureMessage = (error: Error): string => {
 
 export interface ProviderTurnStartServiceV2Shape {
   readonly start: (input: {
+    readonly profile?: ProviderAdapter.ProviderAdapterProfile;
     readonly threadId: ThreadId;
     readonly runId: RunId;
     readonly willRetry?: boolean;
@@ -1219,6 +1220,7 @@ export const layer: Layer.Layer<
       input: {
         readonly threadId: ThreadId;
         readonly runId: RunId;
+        readonly profile?: ProviderAdapter.ProviderAdapterProfile;
         readonly willRetry?: boolean;
       },
       captureStartingRun: (run: OrchestrationV2Run) => void,
@@ -1926,6 +1928,7 @@ export const layer: Layer.Layer<
           providerSessionId,
           modelSelection: run.modelSelection,
           runtimePolicy: resolvedRuntimePolicy,
+          ...(input.profile === undefined ? {} : { profile: input.profile }),
           expectedDriver: providerThread.nativeThreadRef?.driver ?? providerThread.driver,
           ...(existingSessionProjection === undefined
             ? {}
@@ -2104,6 +2107,7 @@ export const layer: Layer.Layer<
         return CUT_TURN_SETTLED;
       }
       const preparedCompaction =
+        input.profile !== undefined ||
         session.applyPreparedCompaction === undefined ||
         cutTurn !== undefined ||
         abandonedTurn !== undefined ||
@@ -2898,6 +2902,7 @@ export const layer: Layer.Layer<
                 targetThreadId: projection.thread.id,
                 modelSelection: run.modelSelection,
                 runtimePolicy: resolvedRuntimePolicy,
+                ...(input.profile === undefined ? {} : { profile: input.profile }),
                 ...(sourceProviderTurn === undefined
                   ? {}
                   : { providerTurnId: sourceProviderTurn.id }),
@@ -2953,6 +2958,7 @@ export const layer: Layer.Layer<
               title: projection.thread.title,
               modelSelection: run.modelSelection,
               runtimePolicy: resolvedRuntimePolicy,
+              ...(input.profile === undefined ? {} : { profile: input.profile }),
               providerSessionId,
               existingProviderThread: nativeForkFailed
                 ? { ...providerThread, nativeThreadRef: null, forkedFrom: null }
@@ -3042,6 +3048,7 @@ export const layer: Layer.Layer<
               title: projection.thread.title,
               modelSelection: run.modelSelection,
               runtimePolicy: resolvedRuntimePolicy,
+              ...(input.profile === undefined ? {} : { profile: input.profile }),
               providerSessionId,
               existingProviderThread: providerThread,
             }),
@@ -3197,6 +3204,7 @@ export const layer: Layer.Layer<
                 threadId: projection.thread.id,
                 modelSelection: run.modelSelection,
                 runtimePolicy: resolvedRuntimePolicy,
+                ...(input.profile === undefined ? {} : { profile: input.profile }),
                 importedNativeSession,
                 ...(run.restartContinuationOfRunId === undefined
                   ? {}
@@ -3314,6 +3322,7 @@ export const layer: Layer.Layer<
           providerThread,
           modelSelection: run.modelSelection,
           runtimePolicy: resolvedRuntimePolicy,
+          ...(input.profile === undefined ? {} : { profile: input.profile }),
         });
         const replacement = yield* loadFromProvider(
           session.ensureThread({
@@ -3321,6 +3330,7 @@ export const layer: Layer.Layer<
             title: projection.thread.title,
             modelSelection: run.modelSelection,
             runtimePolicy: resolvedRuntimePolicy,
+            ...(input.profile === undefined ? {} : { profile: input.profile }),
             providerSessionId,
             // Clear the native ref to force a fresh session while preserving row identity.
             existingProviderThread: { ...providerThread, nativeThreadRef: null },
@@ -3344,6 +3354,7 @@ export const layer: Layer.Layer<
             providerThread: replacement,
             modelSelection: run.modelSelection,
             runtimePolicy: resolvedRuntimePolicy,
+            ...(input.profile === undefined ? {} : { profile: input.profile }),
           });
           yield* settleStartFailure({
             signal: "provider-thread-load-failure",
@@ -3996,6 +4007,7 @@ export const layer: Layer.Layer<
             title: projection.thread.title,
             modelSelection: run.modelSelection,
             runtimePolicy: resolvedRuntimePolicy,
+            ...(input.profile === undefined ? {} : { profile: input.profile }),
             providerSessionId,
             existingProviderThread: { ...providerThread, nativeThreadRef: null },
             forceNewNativeThread: true,
@@ -4181,6 +4193,7 @@ export const layer: Layer.Layer<
         },
         modelSelection: run.modelSelection,
         runtimePolicy: resolvedRuntimePolicy,
+        ...(input.profile === undefined ? {} : { profile: input.profile }),
       });
       return launch.pipe(
         Effect.ensuring(

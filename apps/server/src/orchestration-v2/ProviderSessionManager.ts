@@ -1,3 +1,6 @@
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- the in-memory load key needs a synchronous digest.
+import * as NodeCrypto from "node:crypto";
+
 import * as NodeUtil from "node:util";
 import { AgentScope } from "@t3tools/shared/AgentScope";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
@@ -295,6 +298,7 @@ export type ProviderSessionManagerV2Error = typeof ProviderSessionManagerV2Error
 export interface ProviderSessionManagerV2Shape {
   readonly shutdown: Effect.Effect<void>;
   readonly open: (input: {
+    readonly profile?: ProviderAdapter.ProviderAdapterProfile;
     readonly threadId: ThreadId;
     readonly providerSessionId: ProviderSessionId;
     readonly modelSelection: ModelSelection;
@@ -384,6 +388,7 @@ export interface ProviderSessionManagerV2Shape {
    * adapter. Leaves the attachment, idle unload and MCP credential alone, unlike detach.
    */
   readonly forgetLoadedProviderThread: (input: {
+    readonly profile?: ProviderAdapter.ProviderAdapterProfile;
     readonly providerSessionId: ProviderSessionId;
     readonly threadId: ThreadId;
     readonly providerThread: OrchestrationV2ProviderThread;
@@ -523,6 +528,7 @@ function isLoadKeyFor(
 }
 
 function providerThreadLoadKey(input: {
+  readonly profile?: ProviderAdapter.ProviderAdapterProfile;
   readonly runtime: ProviderAdapter.ProviderAdapterSessionRuntime;
   readonly providerThread: Parameters<
     ProviderAdapter.ProviderAdapterSessionRuntime["resumeThread"]
@@ -541,6 +547,13 @@ function providerThreadLoadKey(input: {
     runtimePolicy: input.runtimePolicy ?? null,
     // Redacted values serialize as a placeholder, so a changed token needs its own digest.
     environment: ProviderAdapter.runtimePolicyEnvironmentKey(input.runtimePolicy),
+    ...(input.profile === undefined
+      ? {}
+      : {
+          profile: NodeCrypto.createHash("sha256")
+            .update(JSON.stringify(input.profile))
+            .digest("hex"),
+        }),
   });
 }
 
@@ -3281,6 +3294,7 @@ export const layerWithOptions = (
                     providerThread,
                     modelSelection: input.modelSelection,
                     runtimePolicy: input.runtimePolicy,
+                    ...(input.profile === undefined ? {} : { profile: input.profile }),
                   }),
                 }),
               ),
@@ -3297,6 +3311,7 @@ export const layerWithOptions = (
                 ? {}
                 : { modelSelection: input.modelSelection }),
               ...(input.runtimePolicy === undefined ? {} : { runtimePolicy: input.runtimePolicy }),
+              ...(input.profile === undefined ? {} : { profile: input.profile }),
             });
             return observeActivity(
               providerSessionId,
@@ -3345,6 +3360,7 @@ export const layerWithOptions = (
                     ...(input.runtimePolicy === undefined
                       ? {}
                       : { runtimePolicy: input.runtimePolicy }),
+                    ...(input.profile === undefined ? {} : { profile: input.profile }),
                   }),
                 }),
               ),
@@ -3373,6 +3389,7 @@ export const layerWithOptions = (
                     ...(input.runtimePolicy === undefined
                       ? {}
                       : { runtimePolicy: input.runtimePolicy }),
+                    ...(input.profile === undefined ? {} : { profile: input.profile }),
                   }),
                 }),
               ),
@@ -4274,6 +4291,7 @@ export const layerWithOptions = (
                     providerSessionId: input.providerSessionId,
                     modelSelection: input.modelSelection,
                     runtimePolicy: input.runtimePolicy,
+                    ...(input.profile === undefined ? {} : { profile: input.profile }),
                     initialTurnAllowsPromptSuggestions:
                       input.initialTurnAllowsPromptSuggestions === true,
                     promptSuggestions: promptSuggestionsEnabled,

@@ -1,5 +1,5 @@
 import type { ThreadId } from "@t3tools/contracts/baseSchemas";
-import { mcpServerVariableRecord } from "@t3tools/contracts/agentTools";
+import { mcpServerVariableRecord, type ResolvedMcpServer } from "@t3tools/contracts/agentTools";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import {
   type OrchestrationV2ConversationMessage,
@@ -449,9 +449,20 @@ const callFailure = (cause: unknown) =>
 
 type McpServers = NonNullable<NonNullable<CopilotSessionOptions["mcp"]>["servers"]>;
 
-function mcpServers(session: McpProviderSession.McpProviderSessionConfig): McpServers {
+function mcpServers(
+  session: McpProviderSession.McpProviderSessionConfig | undefined,
+  profileServers: ReadonlyArray<ResolvedMcpServer>,
+): McpServers {
+  const configured = session?.tools?.servers ?? [];
   return Object.fromEntries([
-    ...(session.tools?.servers ?? []).map((server): [string, McpServers[string]] => [
+    ...[
+      ...profileServers.filter(
+        (server) =>
+          server.name !== T3_MCP_SERVER &&
+          !session?.tools?.disabledAgentMcpServers?.includes(server.name),
+      ),
+      ...configured,
+    ].map((server): [string, McpServers[string]] => [
       server.name,
       server.transport.type === "stdio"
         ? {
@@ -468,15 +479,19 @@ function mcpServers(session: McpProviderSession.McpProviderSessionConfig): McpSe
             tools: ["*"],
           },
     ]),
-    [
-      T3_MCP_SERVER,
-      {
-        type: "http",
-        url: session.endpoint,
-        headers: { Authorization: session.authorizationHeader },
-        tools: ["*"],
-      },
-    ],
+    ...(session === undefined
+      ? []
+      : [
+          [
+            T3_MCP_SERVER,
+            {
+              type: "http" as const,
+              url: session.endpoint,
+              headers: { Authorization: session.authorizationHeader },
+              tools: ["*"],
+            },
+          ] as [string, McpServers[string]],
+        ]),
   ]);
 }
 
@@ -485,6 +500,7 @@ interface SessionConfig {
   readonly trusted: boolean;
   readonly systemMessage: string;
   readonly mcp: McpProviderSession.McpProviderSessionConfig | undefined;
+  readonly profileServers: ReadonlyArray<ResolvedMcpServer>;
   readonly extraRoots: ReadonlyArray<string>;
   readonly user: CopilotUserSettings;
 }
@@ -492,7 +508,15 @@ interface SessionConfig {
 const disabledServers = (mcp: SessionConfig["mcp"]) => mcp?.tools?.disabledAgentMcpServers ?? [];
 
 /** Everything Copilot reads only while loading a session. */
-const sessionConfigKey = ({ cwd, trusted, extraRoots, systemMessage, mcp, user }: SessionConfig) =>
+const sessionConfigKey = ({
+  cwd,
+  trusted,
+  extraRoots,
+  systemMessage,
+  mcp,
+  profileServers,
+  user,
+}: SessionConfig) =>
   JSON.stringify([
     cwd,
     trusted,
@@ -504,6 +528,7 @@ const sessionConfigKey = ({ cwd, trusted, extraRoots, systemMessage, mcp, user }
     mcp?.tools?.fingerprint,
     mcp?.tools?.servers,
     mcp?.tools?.disabledAgentMcpServers,
+    profileServers,
   ]);
 
 const modelKey = (selection: ModelSelection, inference: CopilotSessionOptions["inference"]) =>
@@ -2235,7 +2260,7 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
               ),
           },
           mcp: {
-            servers: config.mcp === undefined ? {} : mcpServers(config.mcp),
+            servers: mcpServers(config.mcp, config.profileServers),
             disabledServers: [...disabledServers(config.mcp), ...withheldServers],
           },
           skills: {
@@ -2294,6 +2319,7 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
         state: ThreadState,
         selection: ModelSelection,
         policy: ProviderAdapter.ProviderAdapterRuntimePolicy,
+        profile: ProviderAdapter.ProviderAdapterProfile | undefined = input.profile,
       ) {
         state.policy = policy;
         const threadCwd = policy.cwd ?? cwd;
@@ -2310,6 +2336,7 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
           trusted: policy.runtimeMode === "full-access",
           extraRoots: policy.workspace?.extraRoots ?? [],
           mcp,
+          profileServers: profile?.mcpServers ?? [],
           user: copilotUserSettings(
             yield* copilotCall("user.settings.get", () => client.settings()),
           ),
@@ -2320,6 +2347,7 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
               mcp?.capabilities?.has("preview") === true,
             ),
             mcp === undefined ? undefined : BACKGROUND_WAIT_INSTRUCTIONS,
+            ...(profile?.trustedInstructions ?? []),
             buildRuntimeInstructions({
               harness: "GitHub Copilot CLI",
               agentFeedback: mcp === undefined ? "off" : agentFeedback,
@@ -2669,7 +2697,12 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
             reason: "init_suppress_attachments",
           });
         }
-        const session = yield* load(state, turnInput.modelSelection, turnInput.runtimePolicy);
+        const session = yield* load(
+          state,
+          turnInput.modelSelection,
+          turnInput.runtimePolicy,
+          turnInput.profile ?? input.profile,
+        );
         yield* applySettings(state, session, turnInput.modelSelection, turnInput.runtimePolicy);
         const prompt =
           adopts || compacting || suppressInit
@@ -2926,7 +2959,12 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
             ) {
               const state = yield* register(existingProviderThread, threadInput.threadId, true);
               yield* permit.withPermit(
-                load(state, threadInput.modelSelection, threadInput.runtimePolicy),
+                load(
+                  state,
+                  threadInput.modelSelection,
+                  threadInput.runtimePolicy,
+                  threadInput.profile ?? input.profile,
+                ),
               );
               return yield* opened(state);
             }
@@ -2976,6 +3014,7 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
                 state,
                 threadInput.modelSelection ?? input.modelSelection,
                 threadInput.runtimePolicy ?? input.runtimePolicy,
+                threadInput.profile ?? input.profile,
               ),
             );
             return yield* opened(state);

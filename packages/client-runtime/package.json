@@ -187,6 +187,7 @@
     "./state/filesystem": "./src/state/filesystem.ts",
     "./state/git": "./src/state/git.ts",
     "./state/knowledge": "./src/state/knowledge.ts",
+    "./state/codeinfo/agents": "./src/state/codeinfo/agents.ts",
     "./state/command-output": "./src/state/commandOutput.ts",
     "./state/guest-share": "./src/state/guestShare.ts",
     "./state/item-support": "./src/state/itemSupport.ts",

@@ -1,3 +1,4 @@
+import { AgentRoutines } from "./codeinfo/AgentRoutines";
 import {
   composerRequiresModifier,
   composerShortcutEmpty,
@@ -4285,6 +4286,17 @@ export default function ChatView(props: ChatViewProps) {
           </header>
         )}
 
+        {!embedded && activeProject ? (
+          <AgentRoutines
+            key={`${activeThread.environmentId}:${activeProject.id}:${isServerThread ? activeThread.id : "draft"}`}
+            environmentId={activeThread.environmentId}
+            projectId={activeProject.id}
+            threadId={isServerThread ? activeThread.id : null}
+            routeThreadId={activeThread.id}
+            modelSelection={composerModelSelectionExplicit ? composerSelectedModelSelection : null}
+            onOpenThread={onOpenRelatedThreadStable}
+          />
+        ) : null}
         <div className="relative flex min-h-0 min-w-0 flex-1">
           <ThreadFindCanvas
             findOptions={{

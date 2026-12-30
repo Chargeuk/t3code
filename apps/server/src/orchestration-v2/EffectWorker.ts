@@ -27,6 +27,7 @@ import {
   orchestrationEffectClaimsTotal,
   orchestrationEffectQueueWait,
 } from "../observability/Metrics.ts";
+import * as AgentProfileLookup from "../codeinfo/agents/AgentProfileLookup.ts";
 import * as RunFinalizationService from "./RunFinalizationService.ts";
 import * as ResourceCleanupService from "./ResourceCleanupService.ts";
 import { DelegateLaunches, type LaunchSlot } from "./DelegateLaunches.ts";
@@ -131,13 +132,43 @@ export const layerExecutor: Layer.Layer<
     const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
     const projectionMaintenance = yield* ProjectionMaintenance.ProjectionMaintenanceV2;
     const settings = yield* ServerSettings.ServerSettingsService;
+    const profiles = yield* Effect.serviceOption(AgentProfileLookup.AgentProfileLookup);
     const startRun = (
       effect: EffectOutbox.OrchestrationEffectV2,
       runId: RunId,
       willRetry: boolean,
       launchSlot?: LaunchSlot,
     ) =>
-      providerTurnStart.start({ threadId: effect.threadId, runId, willRetry, launchSlot }).pipe(
+      (Option.isSome(profiles) ? profiles.value.resolve(effect.threadId) : Effect.undefined).pipe(
+        Effect.mapError(
+          (cause) => new ProviderTurnStartService.ProviderTurnStartError({ runId, cause }),
+        ),
+        Effect.catch((error) =>
+          projectionStore.getRun(effect.threadId, runId).pipe(
+            Effect.mapError(
+              (cause) => new ProviderTurnStartService.ProviderTurnStartError({ runId, cause }),
+            ),
+            Effect.flatMap((run) =>
+              Effect.fail(
+                new ProviderTurnStartService.ProviderTurnStartError({
+                  runId,
+                  cause: error.cause,
+                  ...(run?.activeAttemptId == null ? {} : { attemptId: run.activeAttemptId }),
+                  ...(run?.rootNodeId == null ? {} : { rootNodeId: run.rootNodeId }),
+                }),
+              ),
+            ),
+          ),
+        ),
+        Effect.flatMap((profile) =>
+          providerTurnStart.start({
+            threadId: effect.threadId,
+            runId,
+            willRetry,
+            launchSlot,
+            ...(profile === undefined ? {} : { profile }),
+          }),
+        ),
         Effect.catchCauseIf(
           (cause) => !willRetry && !Cause.hasInterruptsOnly(cause),
           (cause) =>
@@ -163,6 +194,9 @@ export const layerExecutor: Layer.Layer<
                     runId,
                     attemptId: failure.attemptId,
                     rootNodeId: failure.rootNodeId,
+                    ...(AgentProfileLookup.isAgentProfileLookupError(failure.cause)
+                      ? { message: failure.cause.message }
+                      : {}),
                   });
                 }),
               ),

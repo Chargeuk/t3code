@@ -94,6 +94,10 @@ const buildCmd = Command.make(
         path.join(serverDir, "src/knowledge/ast/queries"),
         path.join(serverDir, "dist/queries"),
       );
+      yield* fs.copy(
+        path.join(serverDir, "native-assets"),
+        path.join(serverDir, "dist/native-assets"),
+      );
 
       const webDist = path.join(repoRoot, "apps/web/dist");
       const clientTarget = path.join(serverDir, "dist/client");

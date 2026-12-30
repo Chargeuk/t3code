@@ -1,6 +1,7 @@
 import type { AgentFeedbackMode } from "@t3tools/contracts/settings";
 import type { V2AdditionalContextEntry } from "effect-codex-app-server/schema";
 import { buildRuntimeInstructions } from "@t3tools/provider-core/server/runtimeInstructions";
+import { splitStringByUtf8Bytes } from "@t3tools/shared/String";
 
 import {
   T3_CODE_BROWSER_TOOL_INSTRUCTIONS,
@@ -63,4 +64,20 @@ export function buildCodexAdditionalContext(
     },
     ...(tools ? { t3_code_tools: { kind: "application", value: tools } } : {}),
   };
+}
+
+export function buildCodexProfileAdditionalContext(
+  instructions: string | ReadonlyArray<string>,
+): Record<string, V2AdditionalContextEntry> {
+  const segments = typeof instructions === "string" ? [instructions] : instructions;
+  const chunks = segments.flatMap((segment) =>
+    splitStringByUtf8Bytes(segment, CODEX_ADDITIONAL_CONTEXT_VALUE_MAX_BYTES),
+  );
+  const width = Math.max(2, String(chunks.length).length);
+  return Object.fromEntries(
+    chunks.map((chunk, index) => [
+      `t3_code_profile_${String(index + 1).padStart(width, "0")}`,
+      { kind: "application" as const, value: chunk.data },
+    ]),
+  );
 }

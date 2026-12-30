@@ -1,3 +1,7 @@
+import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
+import * as Dialog from "../../components/ui/Dialog";
+import { useAtomValue } from "@effect/atom-react";
 import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
 import { ENVIRONMENT_MACHINE_SYMBOLS } from "../../components/EnvironmentMachineSymbol";
 import { msg, T, useGT, useMessages, Var, type Msg } from "gt-react-native";
@@ -26,7 +30,8 @@ import {
 } from "@t3tools/contracts/settings";
 import { readEnvironmentScope } from "../../state/session";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
-import { AppText as Text } from "../../components/ui/AppText";
+import { AppText as Text, AppTextInput } from "../../components/ui/AppText";
+import { Button } from "../../components/ui/Button";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { serverEnvironment } from "../../state/server";
 import { useRef, useState } from "react";
@@ -861,6 +866,12 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                     ))}
                   </SettingsSection>
                 ) : null}
+                {!projectSelected && selectedTargets.length === 1 && selectedTargets[0] ? (
+                  <CodeInfoCatalogSetting
+                    key={selectedTargets[0].environmentId}
+                    environment={selectedTargets[0]}
+                  />
+                ) : null}
                 <SettingsSection title={gt`Updates`}>
                   <SettingsSwitchRow
                     icon="arrow.clockwise"
@@ -1060,5 +1071,66 @@ function ManagedPolicyNotice(props: { readonly targets: readonly ScopedMobileSet
         here.
       </T>
     </Text>
+  );
+}
+
+function CodeInfoCatalogSetting({ environment }: { readonly environment: SettingsTarget }) {
+  const gt = useGT();
+  const m = useMessages();
+  const [draft, setDraft] = useState("");
+  const [pending, setPending] = useState(false);
+  const canUpdate = useAtomValue(
+    serverEnvironment.updateSettings.permissionAtom(environment.environmentId),
+  );
+  const managed = isManagedSettingPath(
+    environment.serverConfig.managedPolicy,
+    "codeinfoAgentCatalogRoot",
+  );
+  const update = useAtomCommand(serverEnvironment.updateSettings, {
+    label: "save CodeInfo2 catalog location",
+  });
+  const save = async (path: string) => {
+    setPending(true);
+    const result = await update({
+      environmentId: environment.environmentId,
+      input: { patch: { codeinfoAgentCatalogRoot: path } },
+    });
+    setPending(false);
+    if (result._tag === "Failure") {
+      Dialog.alert(
+        gt`Could not save agent catalog`,
+        errorDisplayMessage(squashAtomCommandFailure(result), m) ??
+          gt`The environment request failed.`,
+      );
+    } else {
+      setDraft("");
+    }
+  };
+  const disabled = !canUpdate || managed || pending;
+  return (
+    <SettingsSection
+      title={gt`Agent catalog · ${{ label: environment.label }}`}
+      footer={gt`Optionally set a catalog directory on this environment. The saved path is private and is not displayed here.`}
+    >
+      <View className="gap-3 p-4">
+        <AppTextInput
+          accessibilityLabel={gt`CodeInfo2 catalog directory`}
+          className="min-h-11 rounded-xl border-continuous bg-card px-3 text-base text-foreground"
+          value={draft}
+          onChangeText={setDraft}
+          editable={!disabled}
+          autoCapitalize="none"
+          autoCorrect={false}
+        />
+        <View className="flex-row gap-2">
+          <Button
+            label={gt`Save`}
+            disabled={disabled || !draft.trim()}
+            onPress={() => void save(draft.trim())}
+          />
+          <Button label={gt`Clear`} disabled={disabled} onPress={() => void save("")} />
+        </View>
+      </View>
+    </SettingsSection>
   );
 }

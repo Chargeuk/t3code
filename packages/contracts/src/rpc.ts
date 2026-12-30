@@ -7,6 +7,7 @@ import {
 } from "./orchestrationV2.ts";
 import { OrchestrationDispatchCommandError } from "./orchestrationDispatch.ts";
 import * as Knowledge from "./knowledge.ts";
+import * as CodeinfoAgents from "./codeinfo/agents.ts";
 import {
   AgentMcpServers,
   AgentToolsList,
@@ -813,6 +814,11 @@ export const WS_METHODS = {
   projectCloneRetry: "projectClone.retry",
   subscribeProjectClones: "subscribeProjectClones",
 
+  agentCatalog: "codeinfo.agentCatalog",
+  agentLaunch: "codeinfo.agentLaunch",
+  routineProgress: "codeinfo.routineProgress",
+  routineSubscribe: "codeinfo.routineSubscribe",
+  routineStop: "codeinfo.routineStop",
   knowledgeList: "knowledge.list",
   knowledgeResolve: "knowledge.resolve",
   knowledgeAdmit: "knowledge.admit",
@@ -1847,6 +1853,34 @@ const WsSubscribeProjectClonesRpc = Rpc.make(WS_METHODS.subscribeProjectClones, 
 });
 
 const KnowledgeRpcError = Schema.Union([Knowledge.KnowledgeError, EnvironmentAuthorizationError]);
+
+const AgentRpcError = Schema.Union([CodeinfoAgents.AgentRpcError, EnvironmentAuthorizationError]);
+const WsAgentCatalogRpc = Rpc.make(WS_METHODS.agentCatalog, {
+  payload: CodeinfoAgents.AgentCatalogInput,
+  success: CodeinfoAgents.AgentCatalog,
+  error: AgentRpcError,
+});
+const WsAgentLaunchRpc = Rpc.make(WS_METHODS.agentLaunch, {
+  payload: CodeinfoAgents.AgentLaunchInput,
+  success: CodeinfoAgents.AgentLaunchResult,
+  error: AgentRpcError,
+});
+const WsRoutineProgressRpc = Rpc.make(WS_METHODS.routineProgress, {
+  payload: CodeinfoAgents.RoutineProgressInput,
+  success: CodeinfoAgents.RoutineProgressSnapshot,
+  error: AgentRpcError,
+});
+const WsRoutineSubscribeRpc = Rpc.make(WS_METHODS.routineSubscribe, {
+  payload: CodeinfoAgents.RoutineProgressInput,
+  success: CodeinfoAgents.RoutineProgressSnapshot,
+  error: AgentRpcError,
+  stream: true,
+});
+const WsRoutineStopRpc = Rpc.make(WS_METHODS.routineStop, {
+  payload: CodeinfoAgents.RoutineStopInput,
+  success: CodeinfoAgents.RoutineStopResult,
+  error: AgentRpcError,
+});
 
 const WsKnowledgeListRpc = Rpc.make(WS_METHODS.knowledgeList, {
   payload: Knowledge.KnowledgeListInput,
@@ -3072,6 +3106,11 @@ export const WsRpcGroup = RpcGroup.make(
   WsProjectCloneCancelRpc,
   WsProjectCloneRetryRpc,
   WsSubscribeProjectClonesRpc,
+  WsAgentCatalogRpc,
+  WsAgentLaunchRpc,
+  WsRoutineProgressRpc,
+  WsRoutineSubscribeRpc,
+  WsRoutineStopRpc,
   WsKnowledgeListRpc,
   WsKnowledgeResolveRpc,
   WsKnowledgeAdmitRpc,

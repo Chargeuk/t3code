@@ -1,6 +1,7 @@
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- reuse keys need a synchronous SHA-256; Crypto.digest is effectful.
 import * as NodeCrypto from "node:crypto";
 
+import type { ResolvedMcpServer } from "@t3tools/contracts/agentTools";
 import {
   CheckpointId,
   MessageId,
@@ -649,7 +650,15 @@ export const ProviderAdapterError = Schema.Union([
 ]);
 export type ProviderAdapterError = typeof ProviderAdapterError.Type;
 
+/** Server-resolved profile inputs; never sourced from client application context. */
+export interface ProviderAdapterProfile {
+  readonly trustedInstructions?: ReadonlyArray<string>;
+  readonly mcpServers?: ReadonlyArray<ResolvedMcpServer>;
+  readonly providerOptions?: Readonly<Record<string, Schema.Json>>;
+}
+
 export interface ProviderAdapterOpenSessionInput {
+  readonly profile?: ProviderAdapterProfile;
   readonly threadId: ThreadId;
   readonly providerSessionId: ProviderSessionId;
   readonly modelSelection: ModelSelection;
@@ -671,6 +680,7 @@ export interface ProviderAdapterOpenSessionInput {
 }
 
 export interface ProviderAdapterEnsureThreadInput {
+  readonly profile?: ProviderAdapterProfile;
   readonly threadId: ThreadId;
   readonly title?: string;
   readonly modelSelection: ModelSelection;
@@ -681,6 +691,7 @@ export interface ProviderAdapterEnsureThreadInput {
 }
 
 export interface ProviderAdapterTurnInput {
+  readonly profile?: ProviderAdapterProfile;
   readonly agentFeedback?: AgentFeedbackMode;
   readonly appThread: OrchestrationV2AppThread;
   readonly threadId: ThreadId;
@@ -809,6 +820,7 @@ export interface ProviderAdapterRollbackThreadInput {
 }
 
 export interface ProviderAdapterForkThreadInput {
+  readonly profile?: ProviderAdapterProfile;
   readonly sourceProviderThread: OrchestrationV2ProviderThread;
   readonly sourceProviderTurns?: ReadonlyArray<OrchestrationV2ProviderTurn>;
   readonly providerTurnId?: ProviderTurnId;
@@ -995,6 +1007,7 @@ export interface ProviderAdapterSessionRuntime {
     input: ProviderAdapterEnsureThreadInput,
   ) => Effect.Effect<OrchestrationV2ProviderThread, ProviderAdapterError>;
   readonly resumeThread: (input: {
+    readonly profile?: ProviderAdapterProfile;
     readonly providerThread: OrchestrationV2ProviderThread;
     readonly threadId?: ThreadId;
     readonly modelSelection?: ModelSelection;

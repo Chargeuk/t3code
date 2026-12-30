@@ -156,6 +156,7 @@ import {
   waitForScrollIdle,
 } from "../../ui/uikit.ts";
 import { BrowserPreviewScreen, useOpenBrowserPreview } from "../browser/BrowserPreviewScreen.tsx";
+import { AgentRoutines } from "../codeinfo/AgentRoutines.tsx";
 import { LocalPreviewScreen } from "../browser/LocalPreviewScreen.tsx";
 import { ThreadBrowserFloat } from "../browser/ThreadBrowserFloat.tsx";
 import { DevicePreviewScreen } from "../devices/DevicePreviewScreen.tsx";
@@ -1305,6 +1306,9 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
   const composerAccessory = useMemo(
     () => (
       <>
+        {projectId !== null ? (
+          <AgentRoutines environmentId={environmentId} projectId={projectId} threadId={threadId} />
+        ) : null}
         {shell && missingWorkspace ? (
           <MissingWorkspaceCard thread={shell} workspace={missingWorkspace} />
         ) : null}
@@ -1364,10 +1368,12 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
       hideAccessory,
       missingWorkspace,
       openThreadReview,
+      projectId,
       runControls.queuedCount,
       shell,
       sideChatsShown,
       threadRef,
+      threadId,
       toggleAgentsInspector,
     ],
   );

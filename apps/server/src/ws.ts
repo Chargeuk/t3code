@@ -143,7 +143,12 @@ import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as AgentMcpServers from "./mcp/AgentMcpServers.ts";
 import { listAgentTools } from "./mcp/resolveAgentTools.ts";
 import * as Orchestrator from "./orchestration-v2/Orchestrator.ts";
-import { CanRememberProjectApproval } from "./orchestration-v2/CommandPolicy.ts";
+import {
+  CanRememberProjectApproval,
+  isProviderSignOutPrompt,
+} from "./orchestration-v2/CommandPolicy.ts";
+import { AgentRpcError } from "@t3tools/contracts/codeinfo/agents";
+import * as NamedAgents from "./codeinfo/agents/NamedAgentService.ts";
 import * as PeerClientPairing from "./peer/PeerClientPairing.ts";
 import * as PeerLinkRequests from "./peer/PeerLinkRequests.ts";
 import * as PeerLinks from "./peer/PeerLinks.ts";
@@ -3527,6 +3532,7 @@ const layerWsRpc = (
         const worktreeSetupTracker = yield* WorktreeSetupTracker.WorktreeSetupTracker;
         const projectCloneTracker = yield* ProjectCloneTracker.ProjectCloneTracker;
         const knowledge = yield* RepositoryKnowledge.RepositoryKnowledge;
+        const namedAgents = yield* NamedAgents.NamedAgentService;
         const repositoryIdentityResolver =
           yield* RepositoryIdentityResolver.RepositoryIdentityResolver;
         const agentSessionScanner = yield* AgentSessionScanner.AgentSessionScanner;
@@ -4729,6 +4735,60 @@ const layerWsRpc = (
           [WS_METHODS.projectCloneRetry]: (input) =>
             projectCloneTracker.retry(input.projectId).pipe(Effect.map((applied) => ({ applied }))),
           [WS_METHODS.subscribeProjectClones]: () => projectCloneTracker.stream,
+          [WS_METHODS.agentCatalog]: (input) =>
+            namedAgents.catalog(input).pipe(
+              Effect.tapError((cause) =>
+                Effect.logWarning("Agent catalog request failed", { cause }),
+              ),
+              Effect.mapError(() => new AgentRpcError({ code: "unavailable" })),
+            ),
+          [WS_METHODS.agentLaunch]: (input) => {
+            if (
+              input.initialMessage !== undefined &&
+              isProviderSignOutPrompt(input.initialMessage) &&
+              !currentSession.scopes.includes(AuthProvidersManageScope)
+            ) {
+              return Effect.fail(rpcAuthorizationError(AuthProvidersManageScope));
+            }
+            if (input.commandName !== undefined || input.startStep !== undefined) {
+              return Effect.fail(new AgentRpcError({ code: "unavailable" }));
+            }
+            return startup
+              .enqueueCommand(
+                Effect.gen(function* () {
+                  if (input.threadId === undefined) {
+                    const workspaceStrategy = yield* threadLaunch.resolveClientWorkspaceStrategy({
+                      projectId: input.projectId,
+                      workspaceStrategy: input.workspaceStrategy ?? { type: "root" },
+                    });
+                    yield* threadLaunch.checkWorktreeBase({
+                      commandId: input.commandId,
+                      projectId: input.projectId,
+                      workspaceStrategy,
+                    });
+                  }
+                  return yield* namedAgents.launch(input, {
+                    continuationAuthority: {
+                      authorized: true,
+                      managesProviders: currentSession.scopes.includes(AuthProvidersManageScope),
+                      canRememberProjectApproval:
+                        currentSession.scopes.includes(AuthSettingsWriteScope),
+                    },
+                  });
+                }),
+              )
+              .pipe(
+                Effect.tapError((cause) =>
+                  Effect.logWarning("Agent launch request failed", { cause }),
+                ),
+                Effect.mapError(() => new AgentRpcError({ code: "execution_failed" })),
+              );
+          },
+          [WS_METHODS.routineProgress]: () =>
+            Effect.fail(new AgentRpcError({ code: "unavailable" })),
+          [WS_METHODS.routineSubscribe]: () =>
+            Stream.fail(new AgentRpcError({ code: "unavailable" })),
+          [WS_METHODS.routineStop]: () => Effect.fail(new AgentRpcError({ code: "unavailable" })),
           [WS_METHODS.knowledgeList]: (input) => knowledge.list(input),
           [WS_METHODS.knowledgeResolve]: (input) => knowledge.resolve(input),
           [WS_METHODS.knowledgeAdmit]: (input) => knowledge.admit(input),
