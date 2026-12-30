@@ -23,6 +23,7 @@ export interface BackgroundCompactionSource {
   readonly providerInstanceId: ProviderInstanceId;
   readonly sourceNativeThreadId: string;
   readonly modelSelection: ModelSelection;
+  readonly loadedThreadKey?: string;
   /** False for a harness that records a head after every turn, where a head is not a rewind. */
   readonly requiresUnpinnedHead: boolean;
   /** The session's context size when the copy was cut. */

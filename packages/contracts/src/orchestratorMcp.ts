@@ -155,6 +155,19 @@ export const OrchestratorMcpTarget = Schema.Struct({
 });
 export type OrchestratorMcpTarget = typeof OrchestratorMcpTarget.Type;
 
+export const OrchestratorMcpNamedProfile = Schema.Struct({
+  name: TrimmedNonEmptyString,
+  target: Schema.optional(
+    Schema.Struct({
+      providerInstanceId: OrchestratorMcpTarget.fields.providerInstanceId,
+      driverKind: OrchestratorMcpTarget.fields.driverKind,
+      model: OrchestratorMcpTarget.fields.model,
+      options: OrchestratorMcpTarget.fields.options,
+    }),
+  ),
+  inheritedModelSelection: Schema.optional(OrchestratorMcpModelSelection),
+});
+
 export const OrchestratorMcpRuntimeMode = Schema.Union([Schema.Literal("inherit"), RuntimeMode]);
 export type OrchestratorMcpRuntimeMode = typeof OrchestratorMcpRuntimeMode.Type;
 
@@ -197,6 +210,7 @@ export type OrchestratorMcpTerminalDelegatedTaskStatus =
 
 export const OrchestratorMcpDelegateTaskInput = Schema.Struct({
   task: OrchestratorMcpPrompt,
+  profileName: Schema.optional(TrimmedNonEmptyString),
   // Some providers send the whole target object as JSON text.
   target: Schema.optional(
     Schema.Union([OrchestratorMcpTarget, Schema.fromJsonString(OrchestratorMcpTarget)]),

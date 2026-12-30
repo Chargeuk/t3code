@@ -13387,5 +13387,10 @@
   "b15b0600a222895d": "Historial de rutinas",
   "5ceb24cf7fda7bf3": "Detener rutina",
   "bb654abb972faca6": "No tienes permiso para detener esta rutina.",
-  "4ded69266072369e": "Trabajando…"
+  "4ded69266072369e": "Trabajando…",
+  "aa2523580c7768ac": "Plan scope handoff is unavailable; using the working repository only.",
+  "c234091865d25690": "Plan scope handoff is invalid; using the working repository only.",
+  "eb1e757b2ceda2bd": "Plan scope skipped an invalid repository path.",
+  "582c171117fd791a": "Plan scope skipped an unavailable or unindexed repository.",
+  "dba70da63bffcb52": "Plan scope skipped a duplicate repository."
 }

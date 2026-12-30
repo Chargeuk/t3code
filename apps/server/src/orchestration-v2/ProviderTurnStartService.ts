@@ -2107,7 +2107,6 @@ export const layer: Layer.Layer<
         return CUT_TURN_SETTLED;
       }
       const preparedCompaction =
-        input.profile !== undefined ||
         session.applyPreparedCompaction === undefined ||
         cutTurn !== undefined ||
         abandonedTurn !== undefined ||
@@ -2127,7 +2126,22 @@ export const layer: Layer.Layer<
         )
           ? undefined
           : yield* backgroundCompactions.ready(providerThread.id);
-      if (preparedCompaction !== undefined) {
+      const compatiblePreparedCompaction =
+        preparedCompaction !== undefined && input.profile !== undefined
+          ? preparedCompaction.loadedThreadKey !== undefined &&
+            (yield* (
+              providerSessions.matchesLoadedThreadKey?.({
+                providerSessionId,
+                threadId: projection.thread.id,
+                providerThread,
+                modelSelection: run.modelSelection,
+                runtimePolicy: resolvedRuntimePolicy,
+                profile: input.profile,
+                key: preparedCompaction.loadedThreadKey,
+              }) ?? Effect.succeed(false)
+            ))
+          : preparedCompaction !== undefined;
+      if (preparedCompaction !== undefined && compatiblePreparedCompaction) {
         const applied = yield* applyPreparedCompaction({
           compaction: preparedCompaction,
           applyPreparedCompaction: session.applyPreparedCompaction!,

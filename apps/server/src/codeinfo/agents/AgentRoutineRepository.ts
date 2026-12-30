@@ -12,8 +12,10 @@ import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as PubSub from "effect/PubSub";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
+import * as Stream from "effect/Stream";
 
 const Origin = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("project"), root: Schema.String }),
@@ -35,17 +37,8 @@ const Item = Schema.Struct({
   sourceIds: Schema.optionalKey(Schema.Array(KnowledgeSourceId)),
   sourcePosition: Schema.optionalKey(Schema.Number),
   knowledgeRunId: Schema.optionalKey(KnowledgeRunId),
-  knowledgeOutcomes: Schema.optionalKey(
-    Schema.Array(
-      Schema.Struct({
-        sourceId: KnowledgeSourceId,
-        runId: KnowledgeRunId,
-        outcome: Schema.Literals(["success", "warning", "failure"]),
-      }),
-    ),
-  ),
+  knowledgeOutcomes: Schema.optionalKey(Schema.Array(Agents.RoutineKnowledgeOutcome)),
 });
-export type RoutineItemProgress = typeof Item.Type;
 const RecordSchema = Schema.Struct({
   invocationId: Agents.RoutineInvocationId,
   intentKey: Schema.String,
@@ -105,6 +98,10 @@ export class AgentRoutineRepository extends Context.Service<
       projectId: ProjectId,
       threadId: ThreadId,
     ) => Effect.Effect<ReadonlyArray<RoutineRecord>, AgentRoutineRepositoryError>;
+    readonly subscribeForThread: (
+      projectId: ProjectId,
+      threadId: ThreadId,
+    ) => Stream.Stream<ReadonlyArray<RoutineRecord>, AgentRoutineRepositoryError>;
     readonly listRecoverable: () => Effect.Effect<
       ReadonlyArray<RoutineRecord>,
       AgentRoutineRepositoryError
@@ -152,6 +149,11 @@ const wrap = <A, E, R>(operation: string, effect: Effect.Effect<A, E, R>) =>
 
 const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
+  const changes = yield* PubSub.unbounded<{
+    readonly projectId: ProjectId;
+    readonly threadId: ThreadId;
+  }>();
+  yield* Effect.addFinalizer(() => PubSub.shutdown(changes));
   const get = Effect.fn("AgentRoutineRepository.get")(
     function* (id: Agents.RoutineInvocationId) {
       const rows = yield* sql<{
@@ -192,6 +194,8 @@ const make = Effect.gen(function* () {
       const recordJson = yield* encodeRecord(valid);
       const rows =
         yield* sql`INSERT INTO routine_invocations(invocation_id, intent_key, immutable_json, project_id, thread_id, status, stop_requested, version, record_json) VALUES (${valid.invocationId}, ${valid.intentKey}, ${immutable(valid)}, ${valid.projectId}, ${valid.threadId}, ${valid.status}, ${valid.stopRequested ? 1 : 0}, ${valid.version}, ${recordJson}) ON CONFLICT(invocation_id) DO NOTHING RETURNING invocation_id`;
+      if (rows.length && valid.threadId !== null)
+        yield* PubSub.publish(changes, { projectId: valid.projectId, threadId: valid.threadId });
       const stored = yield* get(valid.invocationId);
       if (!stored || stored.intentKey !== valid.intentKey || immutable(stored) !== immutable(valid))
         return yield* new AgentRoutineRepositoryError({
@@ -200,7 +204,7 @@ const make = Effect.gen(function* () {
         });
       return { record: stored, created: rows.length > 0 };
     },
-    (effect) => wrap("createOrGet", effect),
+    (effect) => wrap("createOrGet", effect).pipe(Effect.uninterruptible),
   );
   const listForThread = Effect.fn("AgentRoutineRepository.listForThread")(
     function* (projectId: ProjectId, threadId: ThreadId) {
@@ -211,6 +215,24 @@ const make = Effect.gen(function* () {
     },
     (effect) => wrap("listForThread", effect),
   );
+  const subscribeForThread: AgentRoutineRepository["Service"]["subscribeForThread"] = (
+    projectId,
+    threadId,
+  ) =>
+    Stream.unwrap(
+      Effect.gen(function* () {
+        const subscription = yield* PubSub.subscribe(changes);
+        return Stream.concat(
+          Stream.fromEffect(listForThread(projectId, threadId)),
+          Stream.fromSubscription(subscription).pipe(
+            Stream.filter(
+              (change) => change.projectId === projectId && change.threadId === threadId,
+            ),
+            Stream.mapEffect(() => listForThread(projectId, threadId)),
+          ),
+        );
+      }),
+    );
   const listRecoverable = Effect.fn("AgentRoutineRepository.listRecoverable")(
     function* () {
       const rows = yield* sql<{
@@ -227,23 +249,41 @@ const make = Effect.gen(function* () {
         version: expectedVersion + 1,
       });
       const recordJson = yield* encodeRecord(valid);
-      const rows =
-        yield* sql`UPDATE routine_invocations SET thread_id = ${valid.threadId}, status = ${valid.status}, stop_requested = ${valid.stopRequested ? 1 : 0}, version = ${valid.version}, record_json = ${recordJson} WHERE invocation_id = ${valid.invocationId} AND version = ${expectedVersion} AND immutable_json = ${immutable(valid)} AND status IN ('queued', 'running') AND (stop_requested = 0 OR ${valid.stopRequested ? 1 : 0} = 1 OR ${valid.status} IN ('completed', 'failed', 'stopped', 'unresolved')) RETURNING invocation_id`;
+      const { previous, rows } = yield* sql.withTransaction(
+        Effect.gen(function* () {
+          const previous = yield* get(valid.invocationId);
+          const rows =
+            yield* sql`UPDATE routine_invocations SET thread_id = ${valid.threadId}, status = ${valid.status}, stop_requested = ${valid.stopRequested ? 1 : 0}, version = ${valid.version}, record_json = ${recordJson} WHERE invocation_id = ${valid.invocationId} AND version = ${expectedVersion} AND immutable_json = ${immutable(valid)} AND status IN ('queued', 'running') AND (stop_requested = 0 OR ${valid.stopRequested ? 1 : 0} = 1 OR ${valid.status} IN ('completed', 'failed', 'stopped', 'unresolved')) RETURNING invocation_id`;
+          return { previous, rows };
+        }),
+      );
+      if (rows.length) {
+        if (previous?.threadId && previous.threadId !== valid.threadId)
+          yield* PubSub.publish(changes, {
+            projectId: valid.projectId,
+            threadId: previous.threadId,
+          });
+        if (valid.threadId !== null)
+          yield* PubSub.publish(changes, { projectId: valid.projectId, threadId: valid.threadId });
+      }
       return rows.length > 0;
     },
-    (effect) => wrap("replace", effect),
+    (effect) => wrap("replace", effect).pipe(Effect.uninterruptible),
   );
   const requestStop = Effect.fn("AgentRoutineRepository.requestStop")(
     function* (id: Agents.RoutineInvocationId, projectId: ProjectId, threadId: ThreadId) {
       const now = DateTime.formatIso(yield* DateTime.now);
       const rows =
         yield* sql`UPDATE routine_invocations SET stop_requested = 1, version = version + 1, record_json = json_set(record_json, '$.stopRequested', json('true'), '$.version', version + 1, '$.updatedAt', ${now}) WHERE invocation_id = ${id} AND project_id = ${projectId} AND thread_id = ${threadId} AND status IN ('queued', 'running') AND stop_requested = 0 RETURNING invocation_id`;
-      if (rows.length) return true;
+      if (rows.length) {
+        yield* PubSub.publish(changes, { projectId, threadId });
+        return true;
+      }
       const existing =
         yield* sql`SELECT invocation_id FROM routine_invocations WHERE invocation_id = ${id} AND project_id = ${projectId} AND thread_id = ${threadId} AND status IN ('queued', 'running') AND stop_requested = 1`;
       return existing.length > 0;
     },
-    (effect) => wrap("requestStop", effect),
+    (effect) => wrap("requestStop", effect).pipe(Effect.uninterruptible),
   );
   return AgentRoutineRepository.of({
     getAssociation,
@@ -251,6 +291,7 @@ const make = Effect.gen(function* () {
     createOrGet,
     get,
     listForThread,
+    subscribeForThread,
     listRecoverable,
     replace,
     requestStop,

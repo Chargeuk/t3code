@@ -652,9 +652,14 @@ export type ProviderAdapterError = typeof ProviderAdapterError.Type;
 
 /** Server-resolved profile inputs; never sourced from client application context. */
 export interface ProviderAdapterProfile {
+  readonly codex?: {
+    readonly webSearch?: "disabled" | "cached" | "indexed" | "live";
+    readonly viewImage?: boolean;
+    readonly autoCompactTokenLimit?: number;
+    readonly reasoningSummary?: "auto" | "concise" | "detailed" | "none";
+  };
   readonly trustedInstructions?: ReadonlyArray<string>;
   readonly mcpServers?: ReadonlyArray<ResolvedMcpServer>;
-  readonly providerOptions?: Readonly<Record<string, Schema.Json>>;
 }
 
 export interface ProviderAdapterOpenSessionInput {

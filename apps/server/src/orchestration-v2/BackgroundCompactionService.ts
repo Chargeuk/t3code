@@ -263,6 +263,12 @@ export const make = Effect.gen(function* () {
         input.unsupported.set(input.providerThreadId, providerThread.providerSessionId);
         return;
       }
+      const loadedThreadKey = yield* (
+        providerSessions.loadedThreadKey?.({
+          providerSessionId: providerThread.providerSessionId,
+          threadId: input.threadId,
+        }) ?? Effect.undefined
+      );
       const source: BackgroundCompactionSource = {
         appThreadId: input.threadId,
         providerThreadId: providerThread.id,
@@ -270,6 +276,7 @@ export const make = Effect.gen(function* () {
         providerInstanceId: run.providerInstanceId,
         sourceNativeThreadId,
         modelSelection: run.modelSelection,
+        ...(loadedThreadKey === undefined ? {} : { loadedThreadKey }),
         requiresUnpinnedHead: session.value.compactionRequiresUnpinnedHead === true,
         usedTokensAtCut: input.usedTokens,
       };

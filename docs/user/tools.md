@@ -146,3 +146,17 @@ A server with a command or URL is added to the project, replacing an environment
 name. One with only `"enabled"` switches an environment server off or on for the project. Under
 `disabledSkills`, `true` hides a skill in the project and `false` brings back one the environment
 hides.
+
+## Agent profiles
+
+Named Agent profiles live in `<project>/t3_agents/<name>/`. T3 reads `config.toml` and optional
+`description.md`, `system_prompt.txt`, and `commands/<name>.json` files. Project profiles take
+precedence over the optional CodeInfo2 catalog set in **Settings → Agent catalog** and bundled
+profiles. A selected profile stays tied to its source; if that origin is unavailable, T3 does not
+silently select a same-named profile from another catalog.
+
+Routine definition files are JSON with a nonempty `Description` and an `items` array. Items use a
+strict shape: a user message with `content` or `markdownFile`, or a re-ingest target of `sourceId`,
+`working`, or `plan_scope`. These files can be discovered, but Routine execution is not currently
+available through this route. The current named-agent path continues an already bound thread; a
+fresh thread with an initial message and linked delegation are not available here.

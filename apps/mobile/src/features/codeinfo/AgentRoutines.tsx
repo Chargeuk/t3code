@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { routineKnowledgeWarning } from "@t3tools/client-runtime/state/codeinfo/agents";
 import {
   CommandId,
   PositiveInt,
@@ -271,11 +272,27 @@ export function AgentRoutinesPanel({
                 <Text>{gt`Step ${{ step: run.currentStep }} of ${{ total: run.totalSteps }}`}</Text>
               ) : null}
               {run.items.map((item) => (
-                <Text key={item.step}>
-                  {gt`Step ${{ step: item.step }} of ${{ total: run.totalSteps }}`}:{" "}
-                  {statuses[item.status]}
-                  {item.outcome ? ` (${outcomes[item.outcome]})` : ""}
-                </Text>
+                <View key={item.step}>
+                  <Text>
+                    {gt`Step ${{ step: item.step }} of ${{ total: run.totalSteps }}`}:{" "}
+                    {statuses[item.status]}
+                    {item.outcome ? ` (${outcomes[item.outcome]})` : ""}
+                  </Text>
+                  {item.knowledgeOutcomes?.map((result) => (
+                    <Text key={JSON.stringify([result.sourceId, result.runId])} className="ps-3">
+                      {result.sourceId}: {outcomes[result.outcome]}
+                    </Text>
+                  ))}
+                  {Array.from(
+                    new Set(
+                      item.knowledgeWarnings?.map((warning) => m(routineKnowledgeWarning(warning))),
+                    ),
+                  ).map((warning) => (
+                    <Text key={warning} className="ps-3">
+                      {warning}
+                    </Text>
+                  ))}
+                </View>
               ))}
               {run.status === "queued" || run.status === "running" ? (
                 <Button

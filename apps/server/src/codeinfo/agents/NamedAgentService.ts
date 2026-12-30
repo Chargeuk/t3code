@@ -65,7 +65,7 @@ export class NamedAgentService extends Context.Service<
       readonly threadId?: ThreadId;
     }) => Effect.Effect<Resolution, NamedAgentError>;
     readonly launch: (
-      input: Agents.AgentLaunchInput,
+      input: Agents.AgentLaunchInput & { readonly reuseExistingThread?: boolean },
       options?: NamedAgentLaunchOptions,
     ) => Effect.Effect<Agents.AgentLaunchResult, NamedAgentError>;
   }
@@ -108,10 +108,22 @@ const make = Effect.gen(function* () {
     const settings = yield* settingsService.getSettings.pipe(
       Effect.mapError((cause) => error("settings", "could not read settings", cause)),
     );
+    const shells = yield* projects
+      .listShells()
+      .pipe(Effect.mapError((cause) => error("project", "could not list projects", cause)));
+    const roots = new Set([path.resolve(project.workspaceRoot)]);
+    const otherProjectRoots: string[] = [];
+    for (const shell of shells) {
+      const normalized = path.resolve(shell.workspaceRoot);
+      if (roots.has(normalized)) continue;
+      roots.add(normalized);
+      otherProjectRoots.push(shell.workspaceRoot);
+    }
     const root = settings.codeinfoAgentCatalogRoot.trim();
     const catalogInputs: Definitions.CatalogInputs = {
       workspaceRoot: project.workspaceRoot,
       packagedSupportRoot: assets,
+      otherProjectRoots,
       ...(root ? { codeinfoCatalog: { root, supportRoot: path.dirname(root) } } : {}),
     };
     return { project, settings, catalogInputs };
@@ -155,12 +167,24 @@ const make = Effect.gen(function* () {
         Effect.gen(function* () {
           if (summary.disabledReason !== undefined)
             return { name: summary.name, disabledReason: summary.disabledReason, routines: [] };
-          const definition = yield* definitions.resolve({
-            ...catalogInputs,
-            name: summary.name,
-            origin: summary.origin,
-          });
-          const routines = yield* definitions.listRoutines({ ...catalogInputs, agent: definition });
+          const resolved = yield* Effect.result(
+            definitions.resolve({
+              ...catalogInputs,
+              name: summary.name,
+              origin: summary.origin,
+            }),
+          );
+          if (resolved._tag === "Failure")
+            return { name: summary.name, disabledReason: resolved.failure.reason, routines: [] };
+          const listed = yield* Effect.result(
+            definitions.listRoutines({ ...catalogInputs, agent: resolved.success }),
+          );
+          if (listed._tag === "Failure") {
+            yield* Effect.logWarning("Agent routine enumeration failed", {
+              reason: listed.failure.reason,
+            });
+          }
+          const routines = listed._tag === "Success" ? listed.success : [];
           return {
             name: summary.name,
             ...(summary.description === undefined ? {} : { description: summary.description }),
@@ -172,7 +196,7 @@ const make = Effect.gen(function* () {
                 : { disabledReason: routine.disabledReason }),
             })),
           };
-        }).pipe(Effect.mapError((cause) => error("catalog", cause.reason, cause))),
+        }),
       );
       return { agents };
     },
@@ -181,7 +205,7 @@ const make = Effect.gen(function* () {
     function* (input, options) {
       if (input.commandName !== undefined || input.startStep !== undefined)
         return yield* error("launch", "Routine execution requires the Routine service");
-      if (input.threadId !== undefined) {
+      if (input.threadId !== undefined && input.reuseExistingThread !== false) {
         const threadId = input.threadId;
         const authority = options?.continuationAuthority;
         if (authority?.authorized !== true)
@@ -317,6 +341,8 @@ const make = Effect.gen(function* () {
           );
         }
         const threadId = receipt.value.threadId;
+        if (input.threadId !== undefined && input.threadId !== threadId)
+          return yield* error("launch", "accepted launch has a different thread");
         const association = yield* repository
           .getAssociation(threadId)
           .pipe(Effect.mapError((cause) => error("launch", "could not read association", cause)));
@@ -354,7 +380,10 @@ const make = Effect.gen(function* () {
         return { threadId, runId: run.id, invocationId: null };
       }
       const { project, settings } = yield* inputsFor(input.projectId);
-      const { definition } = yield* resolveProfile(input);
+      const { definition } = yield* resolveProfile({
+        projectId: input.projectId,
+        profileName: input.profileName,
+      });
       const effective = resolveProjectSettings(settings, input.projectId, project).settings;
       const registry = yield* providers.getProviders;
       const fallback = effective.defaultModelSelection ?? effective.fallbackModelSelection;
@@ -418,6 +447,7 @@ const make = Effect.gen(function* () {
       }
       const result = yield* ThreadMessageIntake.launchThread({
         commandId: input.commandId,
+        ...(input.threadId === undefined ? {} : { threadId: input.threadId }),
         projectId: input.projectId,
         title: input.title ?? definition.name,
         modelSelection: selection,

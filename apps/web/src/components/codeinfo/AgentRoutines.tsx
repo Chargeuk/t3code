@@ -1,5 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import { routineKnowledgeWarning } from "@t3tools/client-runtime/state/codeinfo/agents";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import {
   CommandId,
@@ -10,7 +11,7 @@ import {
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type { RoutineProgress } from "@t3tools/contracts/codeinfo/agents";
 import { T, useGT, useMessages } from "gt-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { randomUUID } from "../../lib/utils";
 import { agentsEnvironment } from "../../state/codeinfo/agents";
@@ -34,6 +35,8 @@ export function AgentRoutines(props: {
   const [message, setMessage] = useState("");
   const [startStep, setStartStep] = useState("1");
   const [busy, setBusy] = useState(false);
+  const busyRef = useRef(false);
+  const launchAttempt = useRef<{ key: string; commandId: CommandId } | null>(null);
   const [error, setError] = useState<string | null>(null);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Listen for palette requests targeting this chat.
   useEffect(() => {
@@ -108,22 +111,31 @@ export function AgentRoutines(props: {
   const validStep = Number.isSafeInteger(step) && step > 0;
 
   async function launchAgent(profileName: string, commandName?: string) {
-    if (busy || !canLaunch || (commandName !== undefined && !validStep)) return;
+    if (busyRef.current || !canLaunch || (commandName !== undefined && !validStep)) return;
+    busyRef.current = true;
     setBusy(true);
     setError(null);
+    const input = {
+      projectId: props.projectId,
+      profileName,
+      ...(props.modelSelection === null ? {} : { modelSelection: props.modelSelection }),
+      ...(commandName === undefined ? {} : { commandName, startStep: step }),
+      ...(message.trim() ? { initialMessage: { text: message, attachments: [] } } : {}),
+    };
+    const key = JSON.stringify([props.environmentId, props.routeThreadId, input]);
+    const attempt =
+      launchAttempt.current?.key === key
+        ? launchAttempt.current
+        : { key, commandId: CommandId.make(randomUUID()) };
+    launchAttempt.current = attempt;
     const result = await launch({
       environmentId: props.environmentId,
-      input: {
-        projectId: props.projectId,
-        commandId: CommandId.make(randomUUID()),
-        profileName,
-        ...(props.modelSelection === null ? {} : { modelSelection: props.modelSelection }),
-        ...(commandName === undefined ? {} : { commandName, startStep: step }),
-        ...(message.trim() ? { initialMessage: { text: message, attachments: [] } } : {}),
-      },
+      input: { ...input, commandId: attempt.commandId },
     });
+    busyRef.current = false;
     setBusy(false);
     if (result._tag === "Success") {
+      launchAttempt.current = null;
       props.onOpenThread(result.value.threadId, props.environmentId);
     } else {
       const reason =
@@ -137,7 +149,8 @@ export function AgentRoutines(props: {
   }
 
   async function stopRoutine(invocation: RoutineProgress) {
-    if (busy || !canStop || props.threadId === null) return;
+    if (busyRef.current || !canStop || props.threadId === null) return;
+    busyRef.current = true;
     setBusy(true);
     setError(null);
     const result = await stop({
@@ -148,6 +161,7 @@ export function AgentRoutines(props: {
         invocationId: invocation.invocationId,
       },
     });
+    busyRef.current = false;
     setBusy(false);
     if (result._tag !== "Success") {
       setError(
@@ -283,6 +297,28 @@ export function AgentRoutines(props: {
                     {item.resultRunId && item.resultRunId !== item.runId
                       ? ` · ${item.resultRunId}`
                       : null}
+                    {item.knowledgeOutcomes?.length ? (
+                      <ul>
+                        {item.knowledgeOutcomes.map((result) => (
+                          <li key={JSON.stringify([result.sourceId, result.runId])}>
+                            {result.sourceId} · {result.runId} · {statusLabel(result.outcome)}
+                          </li>
+                        ))}
+                      </ul>
+                    ) : null}
+                    {item.knowledgeWarnings?.length ? (
+                      <ul>
+                        {Array.from(
+                          new Set(
+                            item.knowledgeWarnings.map((warning) =>
+                              messages(routineKnowledgeWarning(warning)),
+                            ),
+                          ),
+                        ).map((warning) => (
+                          <li key={warning}>{warning}</li>
+                        ))}
+                      </ul>
+                    ) : null}
                   </li>
                 ))}
               </ul>

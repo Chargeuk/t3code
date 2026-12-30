@@ -13,6 +13,14 @@ Use the **"Applying settings for …"** selector at the top of Settings (web/des
 - Where environments disagree, the same menu groups them by value. **Apply to all** copies a group's value to every other connected environment.
 - **Per-project providers**: With a project selected in **Settings → Providers**, toggling a provider enables or disables it for that project only (in either direction). Running turns finish; no new turns start on a disabled provider.
 
+## Agent catalog
+
+In **Settings → Agent catalog**, you can optionally set a CodeInfo2 catalog directory for the
+environment. T3 reads it for named Agent profile discovery without changing its files; it does not
+enable CodeInfo2 project workflows. A project's own `t3_agents` directory takes precedence over
+this catalog, and bundled profiles are available after it. The saved directory path is private and
+is not displayed in Settings.
+
 ## Repository knowledge
 
 Open **Settings → Repository knowledge → Open Knowledge** and choose the connected environment

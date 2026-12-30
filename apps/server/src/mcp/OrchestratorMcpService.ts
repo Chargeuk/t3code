@@ -3704,6 +3704,11 @@ const make = Effect.gen(function* () {
       };
     }),
     delegateTask: Effect.fn("OrchestratorMcpService.delegateTask")(function* (callerScope, input) {
+      if (input.profileName !== undefined) {
+        yield* requireCapability(callerScope);
+        yield* requireThreadScope(callerScope, "delegate_task");
+        return yield* failure("invalid_request", "Named profile delegation is not yet available.");
+      }
       const title = firstLineTitle(input.title);
       const environmentId =
         input.target === undefined

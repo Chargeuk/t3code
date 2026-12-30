@@ -700,7 +700,20 @@ const launchesThread = McpToolAccess.startsThreads(
 
 export const layer = McpToolAccess.toLayer(ProjectToolkit, {
   t3_thread_launch: McpToolAccess.afterForwarding(
-    launchesThread,
+    McpToolAccess.either(
+      (input: Tool.Parameters<typeof ProjectToolkit.tools.t3_thread_launch>) =>
+        input.namedProfile !== undefined,
+      McpToolAccess.actsAsCaller(
+        (_: Tool.Parameters<typeof ProjectToolkit.tools.t3_thread_launch>) =>
+          Effect.fail(
+            new OrchestratorMcpFailure({
+              code: "invalid_request",
+              message: "Named profile launch is not yet available.",
+            }),
+          ),
+      ),
+      launchesThread,
+    ),
     (input, environmentId, launched) =>
       Effect.gen(function* () {
         const { scope, threads, caller } = yield* loadCaller();

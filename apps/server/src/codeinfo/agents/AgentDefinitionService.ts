@@ -77,6 +77,8 @@ export interface AgentDefinition {
     readonly provider: string;
     readonly model?: string;
     readonly reasoningEffort?: string;
+    readonly reasoningSummary?: "auto" | "concise" | "detailed" | "none";
+    readonly autoCompactTokenLimit?: number;
     readonly webSearch?: string | boolean;
     readonly viewImage?: boolean;
   };
@@ -122,6 +124,9 @@ export class AgentDefinitionService extends Context.Service<
         readonly item: Extract<RoutineItem, { type: "message" }>;
       },
     ) => Effect.Effect<PreparedRoutineMessage, AgentDefinitionError>;
+    readonly readPlanScope: (
+      workingRoot: string,
+    ) => Effect.Effect<string | undefined, AgentDefinitionError>;
   }
 >()("t3/codeinfo/agents/AgentDefinitionService") {}
 
@@ -305,8 +310,23 @@ const make = Effect.gen(function* () {
         }
       }
     }
+    const rawSummary = config.model_reasoning_summary;
+    const reasoningSummary =
+      rawSummary === "auto" ||
+      rawSummary === "concise" ||
+      rawSummary === "detailed" ||
+      rawSummary === "none"
+        ? rawSummary
+        : undefined;
+    const rawLimit = config.model_auto_compact_token_limit;
+    const autoCompactTokenLimit =
+      typeof rawLimit === "number" && Number.isSafeInteger(rawLimit) && rawLimit > 0
+        ? rawLimit
+        : undefined;
     for (const key of Object.keys(config))
       if (
+        !(key === "model_reasoning_summary" && reasoningSummary !== undefined) &&
+        !(key === "model_auto_compact_token_limit" && autoCompactTokenLimit !== undefined) &&
         ![
           "codeinfo_provider",
           "model",
@@ -332,6 +352,8 @@ const make = Effect.gen(function* () {
         provider: stringValue(config.codeinfo_provider) ?? "codex",
         ...(model === undefined ? {} : { model }),
         ...(reasoningEffort === undefined ? {} : { reasoningEffort }),
+        ...(reasoningSummary === undefined ? {} : { reasoningSummary }),
+        ...(autoCompactTokenLimit === undefined ? {} : { autoCompactTokenLimit }),
         ...(typeof web === "string" || typeof web === "boolean" ? { webSearch: web } : {}),
         ...(viewImage === undefined ? {} : { viewImage }),
       },
@@ -372,15 +394,7 @@ const make = Effect.gen(function* () {
       const seen = new Set<string>();
       for (const origin of origins(input)) {
         const root = catalogRoot(origin);
-        const entries = yield* fs
-          .readDirectoryEntries(root)
-          .pipe(
-            Effect.catch((cause) =>
-              cause.reason._tag === "NotFound"
-                ? Effect.succeed([])
-                : Effect.fail(failure("list catalog", root, "unreadable catalog", cause)),
-            ),
-          );
+        const entries = yield* fs.readDirectoryEntries(root).pipe(Effect.orElseSucceed(() => []));
         for (const item of [...entries].sort((a, b) => a.name.localeCompare(b.name))) {
           const name = item.name;
           if (item.type !== "Directory" && item.type !== "SymbolicLink" && item.type !== "Unknown")
@@ -447,46 +461,53 @@ const make = Effect.gen(function* () {
     const names = new Set<string>();
     for (const origin of routineOrigins(input)) {
       const relative = catalogFile(origin, `${input.agent.name}/commands`);
-      const directory = yield* workspacePaths
-        .resolveRelativePathWithinRoot({ workspaceRoot: origin.root, relativePath: relative })
-        .pipe(
-          Effect.mapError((cause) =>
-            failure("list routines", input.agent.name, "invalid path", cause),
-          ),
-        );
-      const root = yield* fs
-        .realPath(origin.root)
-        .pipe(
-          Effect.catch((cause) =>
-            cause.reason._tag === "NotFound"
-              ? Effect.void
-              : Effect.fail(
-                  failure("list routines", input.agent.name, "unreadable catalog", cause),
-                ),
-          ),
-        );
-      if (root === undefined) continue;
-      const resolved = yield* fs
-        .realPath(directory.absolutePath)
-        .pipe(
-          Effect.catch((cause) =>
-            cause.reason._tag === "NotFound"
-              ? Effect.void
-              : Effect.fail(
-                  failure("list routines", input.agent.name, "unreadable directory", cause),
-                ),
-          ),
-        );
-      if (resolved === undefined) continue;
-      if (!within(root, resolved))
-        return yield* failure("list routines", input.agent.name, "unsafe directory");
-      const entries = yield* fs
-        .readDirectoryEntries(resolved)
-        .pipe(
-          Effect.mapError((cause) =>
-            failure("list routines", input.agent.name, "unreadable directory", cause),
-          ),
-        );
+      const candidate = yield* Effect.result(
+        Effect.gen(function* () {
+          const directory = yield* workspacePaths
+            .resolveRelativePathWithinRoot({ workspaceRoot: origin.root, relativePath: relative })
+            .pipe(
+              Effect.mapError((cause) =>
+                failure("list routines", input.agent.name, "invalid path", cause),
+              ),
+            );
+          const root = yield* fs
+            .realPath(origin.root)
+            .pipe(
+              Effect.catch((cause) =>
+                cause.reason._tag === "NotFound"
+                  ? Effect.void
+                  : Effect.fail(
+                      failure("list routines", input.agent.name, "unreadable catalog", cause),
+                    ),
+              ),
+            );
+          if (root === undefined) return [];
+          const resolved = yield* fs
+            .realPath(directory.absolutePath)
+            .pipe(
+              Effect.catch((cause) =>
+                cause.reason._tag === "NotFound"
+                  ? Effect.void
+                  : Effect.fail(
+                      failure("list routines", input.agent.name, "unreadable directory", cause),
+                    ),
+              ),
+            );
+          if (resolved === undefined) return [];
+          if (!within(root, resolved))
+            return yield* failure("list routines", input.agent.name, "unsafe directory");
+          const entries = yield* fs
+            .readDirectoryEntries(resolved)
+            .pipe(
+              Effect.mapError((cause) =>
+                failure("list routines", input.agent.name, "unreadable directory", cause),
+              ),
+            );
+          return entries;
+        }),
+      );
+      if (candidate._tag === "Failure") continue;
+      const entries = candidate.success;
       for (const entry of entries) {
         if (!entry.name.endsWith(".json")) continue;
         const name = entry.name.slice(0, -5);
@@ -548,7 +569,17 @@ const make = Effect.gen(function* () {
     }
     return yield* failure("prepare markdown", file, "markdown not found");
   });
-  return AgentDefinitionService.of({ list, resolve, listRoutines, loadRoutine, prepareMessage });
+  const readPlanScope = Effect.fn("AgentDefinitionService.readPlanScope")((workingRoot: string) =>
+    read(workingRoot, "codeInfoStatus/flow-state/current-plan.json", "read plan scope"),
+  );
+  return AgentDefinitionService.of({
+    list,
+    resolve,
+    listRoutines,
+    loadRoutine,
+    prepareMessage,
+    readPlanScope,
+  });
 });
 
 export const layer = Layer.effect(AgentDefinitionService, make);

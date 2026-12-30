@@ -79,16 +79,38 @@ export const layer = Layer.effect(
           const unsupported = definition.unsupported.filter(
             (item) => !item.startsWith("Raw MCP configuration excluded: "),
           );
+          if (unsupported.length > 0) {
+            return yield* new AgentProfileLookupError({
+              threadId,
+              operation: "resolve profile",
+              reason: unsupported.includes("profile setting: model_auto_compact_token_limit")
+                ? "invalid profile auto-compact token limit"
+                : unsupported.includes("profile setting: model_reasoning_summary")
+                  ? "unsupported profile reasoning summary"
+                  : "unsupported profile configuration",
+              cause: unsupported,
+            });
+          }
+          const rawWebSearch = definition.defaults.webSearch;
+          const normalizedWebSearch =
+            typeof rawWebSearch === "string" ? rawWebSearch.trim().toLowerCase() : rawWebSearch;
+          const webSearch =
+            normalizedWebSearch === true || normalizedWebSearch === "true"
+              ? "live"
+              : normalizedWebSearch === false || normalizedWebSearch === "false"
+                ? "disabled"
+                : normalizedWebSearch;
           if (
-            unsupported.length > 0 ||
-            definition.defaults.webSearch !== undefined ||
-            definition.defaults.viewImage !== undefined
+            webSearch !== undefined &&
+            webSearch !== "disabled" &&
+            webSearch !== "cached" &&
+            webSearch !== "indexed" &&
+            webSearch !== "live"
           ) {
             return yield* new AgentProfileLookupError({
               threadId,
               operation: "resolve profile",
-              reason: "unsupported profile configuration",
-              cause: unsupported,
+              reason: "unsupported profile web search setting",
             });
           }
           const enabled = new Set(
@@ -104,10 +126,30 @@ export const layer = Layer.effect(
               cause: definition.mcpServerNames.filter((name) => !enabled.has(name)),
             });
           }
-          return {
+          const profile: ProviderAdapter.ProviderAdapterProfile = {
+            ...(webSearch === undefined &&
+            definition.defaults.viewImage === undefined &&
+            definition.defaults.autoCompactTokenLimit === undefined &&
+            definition.defaults.reasoningSummary === undefined
+              ? {}
+              : {
+                  codex: {
+                    ...(webSearch === undefined ? {} : { webSearch }),
+                    ...(definition.defaults.viewImage === undefined
+                      ? {}
+                      : { viewImage: definition.defaults.viewImage }),
+                    ...(definition.defaults.autoCompactTokenLimit === undefined
+                      ? {}
+                      : { autoCompactTokenLimit: definition.defaults.autoCompactTokenLimit }),
+                    ...(definition.defaults.reasoningSummary === undefined
+                      ? {}
+                      : { reasoningSummary: definition.defaults.reasoningSummary }),
+                  },
+                }),
             trustedInstructions:
               definition.systemPrompt === undefined ? [] : [definition.systemPrompt],
           };
+          return profile;
         },
         (effect, threadId) =>
           effect.pipe(

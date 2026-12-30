@@ -8567,5 +8567,10 @@
   "51b255d3c498a626": "開始ステップ",
   "c2ddcb94b5419783": "メッセージ（任意）",
   "b15b0600a222895d": "ルーチン履歴",
-  "ff74084e62c7f7d2": "ルーチン履歴を読み込み中…"
+  "ff74084e62c7f7d2": "ルーチン履歴を読み込み中…",
+  "aa2523580c7768ac": "Plan scope handoff is unavailable; using the working repository only.",
+  "c234091865d25690": "Plan scope handoff is invalid; using the working repository only.",
+  "eb1e757b2ceda2bd": "Plan scope skipped an invalid repository path.",
+  "582c171117fd791a": "Plan scope skipped an unavailable or unindexed repository.",
+  "dba70da63bffcb52": "Plan scope skipped a duplicate repository."
 }

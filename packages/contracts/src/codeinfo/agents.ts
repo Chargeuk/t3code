@@ -9,7 +9,7 @@ import {
   ThreadId,
   TrimmedNonEmptyString,
 } from "../baseSchemas.ts";
-import { KnowledgeRunId } from "../knowledge.ts";
+import { KnowledgeRunId, KnowledgeSourceId } from "../knowledge.ts";
 import { ModelSelection } from "../modelSelection.ts";
 import { OrchestrationV2ThreadLaunchInput } from "../orchestrationV2.ts";
 
@@ -42,6 +42,7 @@ export const AgentLaunchInput = Schema.Struct({
   commandId: CommandId,
   profileName: TrimmedNonEmptyString,
   threadId: Schema.optionalKey(ThreadId),
+  reuseExistingThread: Schema.optionalKey(Schema.Boolean),
   commandName: Schema.optionalKey(TrimmedNonEmptyString),
   startStep: Schema.optionalKey(PositiveInt),
   modelSelection: Schema.optionalKey(ModelSelection),
@@ -76,6 +77,12 @@ export const RoutineItemStatus = Schema.Literals([
   "stopped",
 ]);
 export type RoutineItemStatus = typeof RoutineItemStatus.Type;
+export const RoutineKnowledgeOutcome = Schema.Struct({
+  sourceId: KnowledgeSourceId,
+  runId: KnowledgeRunId,
+  outcome: Schema.Literals(["success", "warning", "failure"]),
+});
+export type RoutineKnowledgeOutcome = typeof RoutineKnowledgeOutcome.Type;
 export const RoutineProgress = Schema.Struct({
   invocationId: RoutineInvocationId,
   projectId: ProjectId,
@@ -92,6 +99,8 @@ export const RoutineProgress = Schema.Struct({
       runId: Schema.NullOr(RunId),
       resultRunId: Schema.NullOr(RunId),
       knowledgeRunId: Schema.NullOr(KnowledgeRunId),
+      knowledgeOutcomes: Schema.optionalKey(Schema.Array(RoutineKnowledgeOutcome)),
+      knowledgeWarnings: Schema.optionalKey(Schema.Array(Schema.String)),
       outcome: Schema.NullOr(Schema.Literals(["success", "warning", "failure", "skipped"])),
     }),
   ),

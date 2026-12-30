@@ -147,8 +147,10 @@ import {
   CanRememberProjectApproval,
   isProviderSignOutPrompt,
 } from "./orchestration-v2/CommandPolicy.ts";
-import { AgentRpcError } from "@t3tools/contracts/codeinfo/agents";
+import { AgentRpcError, type RoutineProgressInput } from "@t3tools/contracts/codeinfo/agents";
 import * as NamedAgents from "./codeinfo/agents/NamedAgentService.ts";
+import * as AgentRoutineRepository from "./codeinfo/agents/AgentRoutineRepository.ts";
+import { routineProgressSnapshot } from "./codeinfo/agents/RoutineService.ts";
 import * as PeerClientPairing from "./peer/PeerClientPairing.ts";
 import * as PeerLinkRequests from "./peer/PeerLinkRequests.ts";
 import * as PeerLinks from "./peer/PeerLinks.ts";
@@ -3533,6 +3535,7 @@ const layerWsRpc = (
         const projectCloneTracker = yield* ProjectCloneTracker.ProjectCloneTracker;
         const knowledge = yield* RepositoryKnowledge.RepositoryKnowledge;
         const namedAgents = yield* NamedAgents.NamedAgentService;
+        const agentRoutines = yield* AgentRoutineRepository.AgentRoutineRepository;
         const repositoryIdentityResolver =
           yield* RepositoryIdentityResolver.RepositoryIdentityResolver;
         const agentSessionScanner = yield* AgentSessionScanner.AgentSessionScanner;
@@ -4753,10 +4756,13 @@ const layerWsRpc = (
             if (input.commandName !== undefined || input.startStep !== undefined) {
               return Effect.fail(new AgentRpcError({ code: "unavailable" }));
             }
+            if (input.reuseExistingThread === true && input.threadId === undefined) {
+              return Effect.fail(new AgentRpcError({ code: "invalid_input" }));
+            }
             return startup
               .enqueueCommand(
                 Effect.gen(function* () {
-                  if (input.threadId === undefined) {
+                  if (input.threadId === undefined || input.reuseExistingThread === false) {
                     const workspaceStrategy = yield* threadLaunch.resolveClientWorkspaceStrategy({
                       projectId: input.projectId,
                       workspaceStrategy: input.workspaceStrategy ?? { type: "root" },
@@ -4784,10 +4790,57 @@ const layerWsRpc = (
                 Effect.mapError(() => new AgentRpcError({ code: "execution_failed" })),
               );
           },
-          [WS_METHODS.routineProgress]: () =>
-            Effect.fail(new AgentRpcError({ code: "unavailable" })),
-          [WS_METHODS.routineSubscribe]: () =>
-            Stream.fail(new AgentRpcError({ code: "unavailable" })),
+          [WS_METHODS.routineProgress]: Effect.fn("ws.routineProgress")(
+            function* (input: RoutineProgressInput) {
+              yield* threadManagement.getProjectThreadRecords(input, []);
+              const records = yield* agentRoutines.listForThread(input.projectId, input.threadId);
+              return yield* Effect.try({
+                try: () => routineProgressSnapshot(records),
+                catch: (cause) => ({ _tag: "RoutineSnapshotError" as const, cause }),
+              });
+            },
+            Effect.tapError((cause) =>
+              Effect.logWarning("Routine progress request failed", { cause }),
+            ),
+            Effect.mapError(
+              (cause) =>
+                new AgentRpcError({
+                  code:
+                    cause._tag === "ThreadManagementThreadNotFoundError"
+                      ? "not_found"
+                      : "unavailable",
+                }),
+            ),
+          ),
+          [WS_METHODS.routineSubscribe]: (input) =>
+            Stream.unwrap(
+              threadManagement
+                .getProjectThreadRecords(input, [])
+                .pipe(
+                  Effect.map(() =>
+                    agentRoutines.subscribeForThread(input.projectId, input.threadId),
+                  ),
+                ),
+            ).pipe(
+              Stream.mapEffect((records) =>
+                Effect.try({
+                  try: () => routineProgressSnapshot(records),
+                  catch: (cause) => ({ _tag: "RoutineSnapshotError" as const, cause }),
+                }),
+              ),
+              Stream.tapError((cause) =>
+                Effect.logWarning("Routine progress subscription failed", { cause }),
+              ),
+              Stream.mapError(
+                (cause) =>
+                  new AgentRpcError({
+                    code:
+                      cause._tag === "ThreadManagementThreadNotFoundError"
+                        ? "not_found"
+                        : "unavailable",
+                  }),
+              ),
+            ),
           [WS_METHODS.routineStop]: () => Effect.fail(new AgentRpcError({ code: "unavailable" })),
           [WS_METHODS.knowledgeList]: (input) => knowledge.list(input),
           [WS_METHODS.knowledgeResolve]: (input) => knowledge.resolve(input),

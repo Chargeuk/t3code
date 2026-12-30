@@ -395,6 +395,19 @@ export interface ProviderSessionManagerV2Shape {
     readonly modelSelection: ModelSelection;
     readonly runtimePolicy: ProviderAdapter.ProviderAdapterRuntimePolicy;
   }) => Effect.Effect<void>;
+  readonly loadedThreadKey?: (input: {
+    readonly providerSessionId: ProviderSessionId;
+    readonly threadId: ThreadId;
+  }) => Effect.Effect<string | undefined>;
+  readonly matchesLoadedThreadKey?: (input: {
+    readonly providerSessionId: ProviderSessionId;
+    readonly threadId: ThreadId;
+    readonly providerThread: OrchestrationV2ProviderThread;
+    readonly modelSelection: ModelSelection;
+    readonly runtimePolicy: ProviderAdapter.ProviderAdapterRuntimePolicy;
+    readonly profile: ProviderAdapter.ProviderAdapterProfile;
+    readonly key: string;
+  }) => Effect.Effect<boolean>;
   /** The thread's latest predicted next prompt, then each replacement. */
   readonly subscribePromptSuggestion: (
     threadId: ThreadId,
@@ -4804,6 +4817,25 @@ export const layerWithOptions = (
             loadedProviderThreadKeyByThread.delete(input.threadId);
             return new Map(current).set(key, { ...entry, loadedProviderThreadKeyByThread });
           }),
+        loadedThreadKey: (input) =>
+          Ref.get(sessions).pipe(
+            Effect.map((current) =>
+              current
+                .get(sessionKey(input.providerSessionId))
+                ?.loadedProviderThreadKeyByThread.get(input.threadId),
+            ),
+          ),
+        matchesLoadedThreadKey: (input) =>
+          Ref.get(sessions).pipe(
+            Effect.map((current) => {
+              const entry = current.get(sessionKey(input.providerSessionId));
+              return (
+                entry !== undefined &&
+                entry.loadedProviderThreadKeyByThread.get(input.threadId) === input.key &&
+                providerThreadLoadKey({ ...input, runtime: entry.runtime }) === input.key
+              );
+            }),
+          ),
         // Stored suggestions can outlive a deleted thread, so check the thread before serving one.
         subscribePromptSuggestion: (threadId) =>
           SubscriptionRef.changes(promptSuggestionStore).pipe(

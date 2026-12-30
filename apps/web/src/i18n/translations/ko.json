@@ -12621,5 +12621,10 @@
   "b15b0600a222895d": "루틴 기록",
   "5ceb24cf7fda7bf3": "루틴 중지",
   "bb654abb972faca6": "이 루틴을 중지할 권한이 없습니다.",
-  "4ded69266072369e": "작업 중…"
+  "4ded69266072369e": "작업 중…",
+  "aa2523580c7768ac": "Plan scope handoff is unavailable; using the working repository only.",
+  "c234091865d25690": "Plan scope handoff is invalid; using the working repository only.",
+  "eb1e757b2ceda2bd": "Plan scope skipped an invalid repository path.",
+  "582c171117fd791a": "Plan scope skipped an unavailable or unindexed repository.",
+  "dba70da63bffcb52": "Plan scope skipped a duplicate repository."
 }

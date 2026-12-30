@@ -1,5 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import { routineKnowledgeWarning } from "@t3tools/client-runtime/state/codeinfo/agents";
 import { runAtomCommand, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { RoutineItemStatus, RoutineStatus } from "@t3tools/contracts/codeinfo/agents";
@@ -10,6 +11,7 @@ import { ScrollView, ScrollViewContent, Text, View } from "nitro-ui-renderer";
 
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import { agentsEnvironment } from "../../state/codeinfo/agents.ts";
+import { environmentPresentations } from "../../state/environments.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { Button } from "../../ui/Button.tsx";
 import { useTheme } from "../../ui/theme.ts";
@@ -49,7 +51,12 @@ export function AgentRoutines(props: Props) {
         label={open ? m(msg("Hide Routines")) : m(msg("Routine history"))}
         onPress={() => setOpen(!open)}
       />
-      {open ? <RoutineHistory {...props} /> : null}
+      {open ? (
+        <RoutineHistory
+          key={JSON.stringify([props.environmentId, props.projectId, props.threadId])}
+          {...props}
+        />
+      ) : null}
     </View>
   );
 }
@@ -128,18 +135,26 @@ function RoutineHistory({ environmentId, projectId, threadId }: Props) {
     agentsEnvironment.routineLive({ environmentId, input: { projectId, threadId } }),
   );
   const canStop = useAtomValue(agentsEnvironment.routineStop.permissionAtom(environmentId));
+  const connected =
+    useAtomValue(environmentPresentations.connectionPhaseAtom(environmentId)) === "connected";
   const snapshot = AsyncResult.getOrElse(result, () => null);
+  const unavailable = result._tag === "Failure" || !connected;
   const [stopping, setStopping] = useState<string | null>(null);
   return (
     <ScrollView contentInsetAdjustmentBehavior="never" layout={{ height: 200 }}>
       <ScrollViewContent layout={{ gap: 8, paddingLeft: 12, paddingRight: 12, paddingBottom: 8 }}>
-        {result._tag === "Failure" ? (
-          <Text color={theme.danger}>{m(msg("Could not load Routine history."))}</Text>
+        {unavailable ? (
+          <Text color={theme.danger}>
+            {m(msg("Could not load Routine history."))}
+            {snapshot && snapshot.invocations.length > 0
+              ? ` ${m(msg("Showing what was read before."))}`
+              : ""}
+          </Text>
         ) : null}
-        {snapshot === null && result._tag !== "Failure" ? (
+        {snapshot === null && !unavailable ? (
           <Text color={theme.muted}>{m(msg("Loading Routines…"))}</Text>
         ) : null}
-        {snapshot?.invocations.length === 0 ? (
+        {!unavailable && snapshot?.invocations.length === 0 ? (
           <Text color={theme.muted}>{m(msg("No Routines in this thread."))}</Text>
         ) : null}
         {snapshot?.invocations.map((invocation) => (
@@ -151,12 +166,28 @@ function RoutineHistory({ environmentId, projectId, threadId }: Props) {
               {m(statusLabels[invocation.status])} · {invocation.invocationId}
             </Text>
             {invocation.items.map((item) => (
-              <Text key={item.step} color={theme.secondary}>
-                {m(msg`Step ${{ step: item.step }}`)}: {m(statusLabels[item.status])}
-                {item.outcome === null ? "" : ` · ${m(outcomeLabels[item.outcome])}`}
-              </Text>
+              <View key={item.step}>
+                <Text color={theme.secondary}>
+                  {m(msg`Step ${{ step: item.step }}`)}: {m(statusLabels[item.status])}
+                  {item.outcome === null ? "" : ` · ${m(outcomeLabels[item.outcome])}`}
+                </Text>
+                {item.knowledgeOutcomes?.map((entry) => (
+                  <Text key={JSON.stringify([entry.sourceId, entry.runId])} color={theme.secondary}>
+                    {entry.sourceId} · {m(outcomeLabels[entry.outcome])}
+                  </Text>
+                ))}
+                {Array.from(
+                  new Set(item.knowledgeWarnings?.map((warning) => m(routineKnowledgeWarning(warning)))),
+                ).map((warning) => (
+                  <Text key={warning} color={theme.secondary}>
+                    {warning}
+                  </Text>
+                ))}
+              </View>
             ))}
-            {(invocation.status === "queued" || invocation.status === "running") && canStop ? (
+            {!unavailable &&
+            (invocation.status === "queued" || invocation.status === "running") &&
+            canStop ? (
               <Button
                 compact
                 tone="text"

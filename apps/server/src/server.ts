@@ -942,6 +942,7 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   ),
 )
   .pipe(
+    Layer.provideMerge(layerAgentRepository),
     Layer.provideMerge(
       NamedAgentService.layer.pipe(
         Layer.provide(Layer.merge(layerAgentRepository, layerAgentDefinitions)),

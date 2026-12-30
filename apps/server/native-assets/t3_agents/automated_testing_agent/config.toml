@@ -1,7 +1,6 @@
 codeinfo_provider = "codex"
 model_reasoning_effort = "medium"
 model = "gpt-6-luna"
-personality = "pragmatic"
 web_search = "disabled"
 
 [features]
