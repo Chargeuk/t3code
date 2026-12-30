@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Hash the raw bytes used for parsing and embedding.
+// oxlint-disable effecttsgo/node-builtin-import -- Hash the raw bytes used for parsing and embedding.
 import * as NodeCrypto from "node:crypto";
 
 import { SecretResolver } from "@t3tools/secret-provider-core/server/SecretResolver";
@@ -20,7 +20,7 @@ import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 
-import * as Knowledge from "../../../../packages/contracts/src/knowledge.ts";
+import * as Knowledge from "@t3tools/contracts/knowledge";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import { requireSettingsSecret } from "../secrets/settingsSecretValue.ts";
 import * as Settings from "../serverSettings.ts";
@@ -83,6 +83,7 @@ const make = Effect.gen(function* () {
   const environmentId = yield* (yield* ServerEnvironment.ServerEnvironmentIdentity)
     .getEnvironmentId;
   const random = yield* SecureRandom.SecureRandom;
+  const createChromaClient = yield* Chroma.ChromaClientFactory;
   const path = yield* Path.Path;
   const discoveryContext = yield* Effect.context<
     FileSystem.FileSystem | Path.Path | WorkspacePaths.WorkspacePaths | VcsProcess.VcsProcess
@@ -105,7 +106,12 @@ const make = Effect.gen(function* () {
     Discovery.findRepoRoot(root).pipe(Effect.provide(discoveryContext)),
   );
   const chromaFor = Effect.fn("RepositoryKnowledge.chroma")(function* (url: string) {
-    return Context.get(yield* Layer.build(Chroma.layer({ url, environmentId })), Chroma.Chroma);
+    return Context.get(
+      yield* Layer.build(Chroma.layer({ url, environmentId })).pipe(
+        Effect.provideService(Chroma.ChromaClientFactory, createChromaClient),
+      ),
+      Chroma.Chroma,
+    );
   });
   const embeddingConfig = Effect.fn("RepositoryKnowledge.embeddingConfig")(function* (
     value: KnowledgeConfig,

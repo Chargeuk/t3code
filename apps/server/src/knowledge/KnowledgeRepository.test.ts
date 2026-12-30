@@ -5,23 +5,13 @@ import * as Layer from "effect/Layer";
 import * as Result from "effect/Result";
 import * as SqlClient from "effect/sql/SqlClient";
 
-import * as Knowledge from "../../../../packages/contracts/src/knowledge.ts";
-import migration from "../persistence/Migrations/081_RepositoryKnowledge.ts";
-import bindingMigration from "../persistence/Migrations/082_KnowledgeStoreBinding.ts";
-import * as Sqlite from "../persistence/Sqlite.ts";
+import * as Knowledge from "@t3tools/contracts/knowledge";
+import migration from "../codeinfo/Migrations/001_RepositoryKnowledge.ts";
+import bindingMigration from "../codeinfo/Migrations/002_KnowledgeStoreBinding.ts";
+import * as Sqlite from "../codeinfo/Sqlite.ts";
 import * as Repository from "./KnowledgeRepository.ts";
 
-const database = Layer.effectDiscard(
-  Effect.gen(function* () {
-    const sql = yield* SqlClient.SqlClient;
-    const tables = yield* sql`SELECT name FROM sqlite_schema WHERE name = 'knowledge_sources'`;
-    if (tables.length === 0) {
-      yield* migration;
-      yield* bindingMigration;
-    }
-  }),
-).pipe(Layer.provideMerge(Sqlite.layerMemory));
-const layer = Repository.layer.pipe(Layer.provideMerge(database));
+const layer = Repository.layer.pipe(Layer.provideMerge(Sqlite.layerMemory));
 
 const now = "2026-11-10T12:00:00.000Z";
 const selection: Knowledge.KnowledgeEmbeddingSelection = {

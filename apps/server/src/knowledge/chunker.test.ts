@@ -2,7 +2,7 @@ import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 
-import { KnowledgeOperationError } from "../../../../packages/contracts/src/knowledge.ts";
+import { KnowledgeOperationError } from "@t3tools/contracts/knowledge";
 import { chunkTextStream, hashChunk } from "./chunker.ts";
 import type { KnowledgeChunkingOptions, KnowledgeEmbeddingModel } from "./types.ts";
 

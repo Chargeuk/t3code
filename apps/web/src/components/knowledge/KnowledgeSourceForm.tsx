@@ -2,14 +2,17 @@ import { useAtomValue } from "@effect/atom-react";
 import { getFilesystemBrowsePath } from "@t3tools/client-runtime/state/filesystem";
 import { ensureBrowseDirectoryPath } from "@t3tools/client-runtime/state/projects";
 import { isAtomCommandInterrupted } from "@t3tools/client-runtime/state/runtime";
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { T, useGT, useMessages } from "gt-react";
 import { useId, useState } from "react";
 
+import { useEnvironment } from "../../state/environments";
 import { filesystemEnvironment, useFilesystemReadAccess } from "../../state/filesystem";
 import { knowledgeEnvironment } from "../../state/knowledge";
 import { formatEnvironmentQueryError, useEnvironmentQuery } from "../../state/query";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useAtomQueryRunner } from "../../state/use-atom-query-runner";
+import { getEnvironmentBrowsePlatform } from "../CommandPalette.logic";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { Label } from "../ui/label";
@@ -21,6 +24,8 @@ export function KnowledgeSourceForm({
   readonly environmentId: EnvironmentId;
   readonly disabled: boolean;
 }) {
+  const gt = useGT();
+  const m = useMessages();
   const inputId = useId();
   const [root, setRoot] = useState("");
   const [browsing, setBrowsing] = useState(false);
@@ -33,7 +38,11 @@ export function KnowledgeSourceForm({
     refresh: true,
   });
   const access = useFilesystemReadAccess(environmentId);
-  const path = getFilesystemBrowsePath(root, "Linux", browsing);
+  const environment = useEnvironment(environmentId);
+  const platform = getEnvironmentBrowsePlatform(
+    environment?.serverConfig?.environment?.platform?.os,
+  );
+  const path = getFilesystemBrowsePath(root, platform, browsing);
   const folders = useEnvironmentQuery(
     !disabled && access.canReadFiles && path.isBrowsing
       ? filesystemEnvironment.browse({ environmentId, input: { partialPath: root } })
@@ -48,13 +57,13 @@ export function KnowledgeSourceForm({
     if (resolved._tag === "Failure") {
       setBusy(false);
       if (!isAtomCommandInterrupted(resolved))
-        setError(formatEnvironmentQueryError(resolved.cause));
+        setError(formatEnvironmentQueryError(resolved.cause, m));
       return;
     }
     const result = await admit({ environmentId, input: { target: { root: resolved.value.root } } });
     setBusy(false);
     if (result._tag === "Failure") {
-      if (!isAtomCommandInterrupted(result)) setError(formatEnvironmentQueryError(result.cause));
+      if (!isAtomCommandInterrupted(result)) setError(formatEnvironmentQueryError(result.cause, m));
       return;
     }
     setRoot("");
@@ -69,7 +78,9 @@ export function KnowledgeSourceForm({
       }}
       className="space-y-3"
     >
-      <Label htmlFor={inputId}>Repository folder</Label>
+      <Label htmlFor={inputId}>
+        <T>Repository folder</T>
+      </Label>
       <div className="flex flex-wrap gap-2">
         <div className="min-w-48 flex-1">
           <Input
@@ -91,15 +102,17 @@ export function KnowledgeSourceForm({
           }}
           aria-expanded={browsing}
         >
-          Browse folders
+          <T>Browse folders</T>
         </Button>
         <Button type="submit" disabled={disabled || busy || !canAdmit || root.trim().length === 0}>
-          {busy ? "Starting…" : "Add and ingest"}
+          {busy ? gt`Starting…` : gt`Add and ingest`}
         </Button>
       </div>
       <p className="text-xs text-muted-foreground">
-        Choose a folder on this environment. A folder inside a Git repository indexes the entire
-        repository. Other folders are indexed directly. Project registration is optional.
+        <T>
+          Choose a folder on this environment. A folder inside a Git repository indexes the entire
+          repository. Other folders are indexed directly. Project registration is optional.
+        </T>
       </p>
       {browsing && !disabled ? (
         <div className="space-y-2 rounded-lg border border-border p-3">
@@ -109,7 +122,7 @@ export function KnowledgeSourceForm({
             </p>
           ) : folders.isPending ? (
             <p role="status" className="text-sm">
-              Loading folders…
+              <T>Loading folders…</T>
             </p>
           ) : folders.data && path.isBrowsing ? (
             <>
@@ -121,7 +134,7 @@ export function KnowledgeSourceForm({
                   disabled={busy}
                   onClick={() => setRoot(path.parentPath ?? root)}
                 >
-                  Up one folder
+                  <T>Up one folder</T>
                 </Button>
               ) : null}
               <div className="flex max-h-48 flex-col items-start gap-1 overflow-y-auto">
@@ -137,12 +150,16 @@ export function KnowledgeSourceForm({
                   </Button>
                 ))}
                 {folders.data.entries.length === 0 ? (
-                  <p className="text-sm text-muted-foreground">No matching folders.</p>
+                  <p className="text-sm text-muted-foreground">
+                    <T>No matching folders.</T>
+                  </p>
                 ) : null}
               </div>
             </>
           ) : (
-            <p className="text-sm text-muted-foreground">Enter an absolute path or ~/ to browse.</p>
+            <p className="text-sm text-muted-foreground">
+              <T>Enter an absolute path or ~/ to browse.</T>
+            </p>
           )}
         </div>
       ) : null}

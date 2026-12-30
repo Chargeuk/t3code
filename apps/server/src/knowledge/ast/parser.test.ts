@@ -1,16 +1,14 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Asset failure tests spy on Node's real query-file read boundary.
-import * as NodeFSP from "node:fs/promises";
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Node SHA-256 checks the reference symbol-ID format synchronously.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Asset failure tests spy on Node's real query-file read boundary.
+import * as NodeFS from "node:fs";
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Node SHA-256 checks the reference symbol-ID format synchronously.
 import * as NodeCrypto from "node:crypto";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import { vi } from "vite-plus/test";
 
-import * as Knowledge from "../../../../../packages/contracts/src/knowledge.ts";
+import * as Knowledge from "@t3tools/contracts/knowledge";
 import type { KnowledgeAstParseInput, KnowledgeAstParseResult } from "../types.ts";
 import { parseAstSource } from "./parser.ts";
-
-vi.mock("node:fs/promises", { spy: true });
 
 function input(relPath: string, text: string): KnowledgeAstParseInput {
   return {
@@ -575,7 +573,7 @@ describe("Knowledge AST parser", () => {
       vi.resetModules();
       const fresh = yield* Effect.promise(() => import("./parser.ts"));
       const cause = new Error("query fixture unavailable");
-      using readFile = vi.mocked(NodeFSP.readFile);
+      using readFile = vi.spyOn(NodeFS.promises, "readFile");
       if (kind === "missing") readFile.mockRejectedValue(cause);
       else readFile.mockResolvedValue("");
       const file = input("sample.py", "def greet():\n  pass\n");

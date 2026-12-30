@@ -1,9 +1,9 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Map persisted environment IDs to stable Chroma names.
+// oxlint-disable effecttsgo/node-builtin-import -- Map persisted environment IDs to stable Chroma names.
 import * as NodeCrypto from "node:crypto";
 
-import { type EnvironmentId } from "@t3tools/contracts";
+import { type EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { ChromaClient, ChromaNotFoundError, type Where } from "chromadb";
-import * as Knowledge from "../../../../packages/contracts/src/knowledge.ts";
+import * as Knowledge from "@t3tools/contracts/knowledge";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -36,6 +36,10 @@ type SourceFilter = {
   readonly relPath?: string;
   readonly runId?: Knowledge.KnowledgeRunId;
 };
+
+export const ChromaClientFactory = Context.Reference<
+  (config: { host: string; port: number; ssl: boolean }) => ChromaClient
+>("t3/knowledge/ChromaClientFactory", { defaultValue: () => (config) => new ChromaClient(config) });
 
 export class Chroma extends Context.Service<
   Chroma,
@@ -97,11 +101,12 @@ const make = Effect.fn("Chroma.make")(function* (config: {
   readonly url: string;
   readonly environmentId: EnvironmentId;
 }) {
+  const createClient = yield* ChromaClientFactory;
   const collectionName = `t3_knowledge_vectors_${NodeCrypto.createHash("sha256").update(config.environmentId).digest("hex")}`;
   const client = yield* Effect.try({
     try: () => {
       const url = new URL(config.url);
-      return new ChromaClient({
+      return createClient({
         host: url.hostname,
         port: url.port ? Number(url.port) : url.protocol === "https:" ? 443 : 80,
         ssl: url.protocol === "https:",

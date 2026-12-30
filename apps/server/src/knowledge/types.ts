@@ -1,4 +1,4 @@
-import type * as Knowledge from "../../../../packages/contracts/src/knowledge.ts";
+import type * as Knowledge from "@t3tools/contracts/knowledge";
 import type * as Effect from "effect/Effect";
 import type * as Stream from "effect/Stream";
 

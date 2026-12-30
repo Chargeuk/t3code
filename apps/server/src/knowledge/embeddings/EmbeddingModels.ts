@@ -1,12 +1,13 @@
 import * as Context from "effect/Context";
 import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 
-import * as Knowledge from "../../../../../packages/contracts/src/knowledge.ts";
+import * as Knowledge from "@t3tools/contracts/knowledge";
 import type { KnowledgeEmbeddingModel } from "../types.ts";
 
 export interface EmbeddingModelsConfig {
@@ -170,15 +171,22 @@ const make = Effect.gen(function* () {
   const lmStudioClients = new Map<string, Promise<LmStudioClient>>();
   // Native disposal may await RPCs, so it belongs to service shutdown, outside request cancellation.
   yield* Effect.addFinalizer(() =>
-    Effect.promise(async () => {
-      await Promise.all(
-        [...lmStudioClients.values()].map((pending) =>
-          pending.then(
-            (client) => client[Symbol.asyncDispose](),
-            () => {},
+    Effect.gen(function* () {
+      const results = yield* Effect.forEach(
+        lmStudioClients.values(),
+        (pending) =>
+          Effect.exit(
+            Effect.promise(() =>
+              pending.then(
+                (client) => client[Symbol.asyncDispose](),
+                () => {},
+              ),
+            ),
           ),
-        ),
+        { concurrency: 4 },
       );
+      const failure = results.find(Exit.isFailure);
+      if (failure) return yield* Effect.failCause(failure.cause);
     }),
   );
   const lmStudioClient = Effect.fn("EmbeddingModels.lmStudioClient")(

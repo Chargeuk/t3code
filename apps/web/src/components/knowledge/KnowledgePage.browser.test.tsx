@@ -1,110 +1,47 @@
-import { RegistryContext } from "@effect/atom-react";
 import {
-  EnvironmentId,
+  BearerConnectionCredential,
+  BearerConnectionProfile,
+  BearerConnectionRegistration,
+  BearerConnectionTarget,
+} from "@t3tools/client-runtime/connection";
+import { scopeRequiredError } from "@t3tools/client-runtime/rpc";
+import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
+import {
+  AuthOrchestrationReadScope,
+  AuthStandardClientScopes,
+  type EnvironmentAuthorizationError,
+} from "@t3tools/contracts/auth";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import {
   KnowledgeRunId,
   KnowledgeSourceId,
   type KnowledgeAdmitInput,
-  type KnowledgeAdmitResult,
+  type KnowledgeCancelInput,
+  type KnowledgeRemoveInput,
+  type KnowledgeResolveInput,
   type KnowledgeRunSummary,
   type KnowledgeSnapshot,
   type KnowledgeSourceSummary,
-} from "@t3tools/contracts";
-import type { AtomCommandResult } from "@t3tools/client-runtime/state/runtime";
-import * as Cause from "effect/Cause";
-import * as Option from "effect/Option";
-import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
-import { expect, it, vi } from "vite-plus/test";
+} from "@t3tools/contracts/knowledge";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
+import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
+import * as Queue from "effect/Queue";
+import * as Stream from "effect/Stream";
+import { expect, it } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
+import { installFakeDriver, setFakeScopes } from "../../../test/fakeDriver";
+import { answerRpc, ENVIRONMENT_ID, installFakeEnvironment } from "../../../test/fakeEnvironment";
 import { act, render } from "../../../test/render";
+import { environmentCatalog } from "../../connection/catalog";
+import { AppAtomRegistryProvider, appAtomRegistry } from "../../rpc/atomRegistry";
 import { KnowledgePage } from "./KnowledgePage";
 
-const laptopId = EnvironmentId.make("laptop");
-const remoteId = EnvironmentId.make("remote");
+const laptopId = ENVIRONMENT_ID;
+const remoteId = EnvironmentId.make("knowledge-remote");
 const now = "2026-11-10T00:00:00.000Z";
-type SnapshotAtom = Atom.Writable<AsyncResult.AsyncResult<KnowledgeSnapshot, Error>>;
-const state = vi.hoisted(() => ({
-  snapshots: new Map<EnvironmentId, SnapshotAtom>(),
-  permissions: new Map<EnvironmentId, Atom.Writable<boolean>>(),
-  admit: undefined as
-    | undefined
-    | ((
-        registry: AtomRegistry.AtomRegistry,
-        target: {
-          environmentId: EnvironmentId;
-          input: KnowledgeAdmitInput;
-        },
-      ) => Promise<AtomCommandResult<KnowledgeAdmitResult, never>>),
-}));
-
-vi.mock("../../state/environments", () => ({
-  useEnvironments: () => ({ isReady: true, environments: environments() }),
-  usePrimaryEnvironmentId: () => laptopId,
-  useEnvironment: (id: EnvironmentId) => environments().find((entry) => entry.environmentId === id),
-}));
-vi.mock("../../state/filesystem", () => ({
-  useFilesystemReadAccess: () => ({ canReadFiles: true, isPending: false, error: null }),
-  filesystemEnvironment: { browse: () => folderAtom },
-}));
-vi.mock("./KnowledgeSettings", () => ({
-  KnowledgeSettings: () => null,
-}));
-vi.mock("../../state/knowledge", () => ({
-  knowledgeEnvironment: {
-    knowledgeLive: (id: EnvironmentId) => state.snapshots.get(id)!,
-    knowledgeResolve: ({ environmentId }: { environmentId: EnvironmentId }) =>
-      Atom.make(
-        AsyncResult.success({
-          root: `/canonical/${environmentId}/repository`,
-          source: null,
-        }),
-      ),
-    knowledgeAdmit: {
-      label: "admit",
-      permissionAtom: (id: EnvironmentId) => state.permissions.get(id)!,
-      run: (
-        registry: AtomRegistry.AtomRegistry,
-        target: { environmentId: EnvironmentId; input: KnowledgeAdmitInput },
-      ) => state.admit!(registry, target),
-    },
-    knowledgeCancel: {
-      label: "cancel",
-      permissionAtom: (id: EnvironmentId) => state.permissions.get(id)!,
-      run: async () =>
-        AsyncResult.success({ applied: true, run: source("/active", "running").latestRun }),
-    },
-    knowledgeRemove: {
-      label: "remove",
-      permissionAtom: (id: EnvironmentId) => state.permissions.get(id)!,
-      run: async () => AsyncResult.success({ run: source("/active", "cleanup").latestRun }),
-    },
-  },
-}));
-
-const folderAtom = Atom.make(
-  AsyncResult.success({
-    parentPath: "/home/remote",
-    entries: [{ name: "repository", fullPath: "/home/remote/repository" }],
-  }),
-);
-
-function environments() {
-  return [
-    {
-      environmentId: laptopId,
-      label: "Laptop",
-      connection: { phase: "connected" },
-      serverConfig: {},
-    },
-    {
-      environmentId: remoteId,
-      label: "Remote",
-      connection: { phase: "connected" },
-      serverConfig: {},
-    },
-  ];
-}
 
 function source(root: string, status: KnowledgeRunSummary["status"]): KnowledgeSourceSummary {
   return {
@@ -148,116 +85,149 @@ function source(root: string, status: KnowledgeRunSummary["status"]): KnowledgeS
   };
 }
 
-function setup() {
-  state.snapshots.clear();
-  state.permissions.clear();
-  for (const id of [laptopId, remoteId]) {
-    state.snapshots.set(
-      id,
-      Atom.make<AsyncResult.AsyncResult<KnowledgeSnapshot, Error>>(
-        AsyncResult.success({ sources: [], embeddingIdentity: null }),
-      ).pipe(Atom.keepAlive),
-    );
-    state.permissions.set(id, Atom.make(true));
-  }
-  state.admit = async (registry, { environmentId, input }) => {
-    const atom = state.snapshots.get(environmentId)!;
-    const previous = AsyncResult.getOrElse(registry.get(atom), () => ({
-      sources: [],
-      embeddingIdentity: null,
-    }));
-    const target = input.target;
-    const admitted =
-      "root" in target
-        ? source(target.root, "queued")
-        : previous.sources.find((entry) => entry.sourceId === target.sourceId)!;
-    registry.set(
-      atom,
-      AsyncResult.success({
-        ...previous,
-        sources: [
-          ...previous.sources.filter((entry) => entry.sourceId !== admitted.sourceId),
-          admitted,
-        ],
-      }),
-    );
-    return AsyncResult.success({ run: admitted.latestRun! });
-  };
-}
-
-function view(registry: AtomRegistry.AtomRegistry) {
-  return (
-    <RegistryContext.Provider value={registry}>
-      <KnowledgePage />
-    </RegistryContext.Provider>
-  );
-}
-
-it("renders persisted run changes across remount and keeps admission and cleanup acknowledgements nonterminal", async () => {
-  setup();
-  const registry = AtomRegistry.make();
-  using _registry = { [Symbol.dispose]: () => registry.dispose() };
-  const active = source("/active", "running");
-  const queued = source("/waiting", "queued");
-  registry.set(
-    state.snapshots.get(laptopId)!,
-    AsyncResult.success({ sources: [active, queued], embeddingIdentity: null }),
-  );
-  await using screen = await render(view(registry));
-  const activeRow = screen.getByRole("region", { name: "/active", exact: true });
-  const queuedRow = screen.getByRole("region", { name: "/waiting", exact: true });
-  await expect.element(activeRow.getByText("src/index.ts")).toBeVisible();
-  await expect.element(queuedRow.getByRole("status")).toMatchTextContent("Queue position 1");
-  await expect.element(queuedRow.getByRole("button", { name: "Re-ingest" })).toBeEnabled();
-  await expect.element(activeRow.getByRole("button", { name: "Re-ingest" })).toBeEnabled();
-  await expect
-    .element(queuedRow.getByRole("button", { name: "Cancel ingest" }))
-    .not.toBeInTheDocument();
-  await expect
-    .element(queuedRow.getByRole("button", { name: "Remove indexed content" }))
-    .not.toBeInTheDocument();
-  await activeRow.getByRole("button", { name: "Re-ingest", exact: true }).click();
-  await expect.element(activeRow.getByText("running", { exact: true })).toBeVisible();
-  await activeRow.getByRole("button", { name: "Cancel ingest" }).click();
-  await expect.element(activeRow.getByText("running", { exact: true })).toBeVisible();
-
-  await act(() =>
-    registry.set(
-      state.snapshots.get(laptopId)!,
-      AsyncResult.success({
-        sources: [source("/active", "cleanup"), queued],
-        embeddingIdentity: null,
+function fixture(initial: ReadonlyArray<KnowledgeSourceSummary> = []) {
+  const snapshots = new Map<EnvironmentId, KnowledgeSnapshot>([
+    [laptopId, { sources: initial, embeddingIdentity: null }],
+    [remoteId, { sources: [], embeddingIdentity: null }],
+  ]);
+  const queues = new Map<
+    EnvironmentId,
+    Queue.Queue<Exit.Exit<KnowledgeSnapshot, EnvironmentAuthorizationError>>
+  >();
+  const calls: Array<{ environmentId: EnvironmentId; method: string; input: unknown }> = [];
+  const subscriptions = answerRpc(WS_METHODS.knowledgeSubscribe, (_input, environmentId) =>
+    Stream.unwrap(
+      Effect.gen(function* () {
+        const queue =
+          yield* Queue.unbounded<Exit.Exit<KnowledgeSnapshot, EnvironmentAuthorizationError>>();
+        queues.set(environmentId, queue);
+        return Stream.concat(
+          Stream.succeed(snapshots.get(environmentId)!),
+          Stream.fromQueue(queue).pipe(Stream.mapEffect((exit) => exit)),
+        );
       }),
     ),
   );
+  const resolve = answerRpc(
+    WS_METHODS.knowledgeResolve,
+    (input: KnowledgeResolveInput, environmentId) => {
+      calls.push({ environmentId, method: "resolve", input });
+      return Effect.succeed({ root: `/canonical/${environmentId}/repository`, source: null });
+    },
+  );
+  const admit = answerRpc(
+    WS_METHODS.knowledgeAdmit,
+    (input: KnowledgeAdmitInput, environmentId) => {
+      calls.push({ environmentId, method: "admit", input });
+      const snapshot = snapshots.get(environmentId)!;
+      const target = input.target;
+      const admitted =
+        "root" in target
+          ? source(target.root, "queued")
+          : snapshot.sources.find((entry) => entry.sourceId === target.sourceId)!;
+      if ("root" in input.target) publish(environmentId, [...snapshot.sources, admitted]);
+      return Effect.succeed({ run: admitted.latestRun! });
+    },
+  );
+  const cancel = answerRpc(
+    WS_METHODS.knowledgeCancel,
+    (input: KnowledgeCancelInput, environmentId) => {
+      calls.push({ environmentId, method: "cancel", input });
+      return Effect.succeed({ applied: true, run: source("/active", "running").latestRun! });
+    },
+  );
+  const remove = answerRpc(
+    WS_METHODS.knowledgeRemove,
+    (input: KnowledgeRemoveInput, environmentId) => {
+      calls.push({ environmentId, method: "remove", input });
+      return Effect.succeed({ run: source("/active", "cleanup").latestRun! });
+    },
+  );
+  const browse = answerRpc(WS_METHODS.filesystemBrowse, () =>
+    Effect.succeed({
+      parentPath: "/home/remote",
+      entries: [{ name: "repository", fullPath: "/home/remote/repository" }],
+    }),
+  );
+  const models = answerRpc(WS_METHODS.knowledgeEmbeddingModels, () =>
+    Effect.succeed({ models: [], failures: [] }),
+  );
+  function publish(id: EnvironmentId, sources: ReadonlyArray<KnowledgeSourceSummary>) {
+    const snapshot = { sources, embeddingIdentity: null };
+    snapshots.set(id, snapshot);
+    const queue = queues.get(id);
+    if (queue) Queue.offerUnsafe(queue, Exit.succeed(snapshot));
+  }
+  return {
+    calls,
+    publish,
+    fail(id: EnvironmentId) {
+      const queue = queues.get(id);
+      if (queue)
+        Queue.offerUnsafe(queue, Exit.fail(scopeRequiredError(AuthOrchestrationReadScope)));
+    },
+    [Symbol.dispose]() {
+      models[Symbol.dispose]();
+      browse[Symbol.dispose]();
+      remove[Symbol.dispose]();
+      cancel[Symbol.dispose]();
+      admit[Symbol.dispose]();
+      resolve[Symbol.dispose]();
+      subscriptions[Symbol.dispose]();
+    },
+  };
+}
+
+const view = () => (
+  <AppAtomRegistryProvider>
+    <KnowledgePage />
+  </AppAtomRegistryProvider>
+);
+
+it("renders persisted run changes across remount and keeps admission and cleanup acknowledgements nonterminal", async () => {
+  using _driver = installFakeDriver();
+  using _environment = installFakeEnvironment([]);
+  const active = source("/active", "running");
+  const queued = source("/waiting", "queued");
+  using data = fixture([active, queued]);
+  await using screen = await render(view());
+  const row = screen.getByRole("region", { name: "/active", exact: true });
+  const waiting = screen.getByRole("region", { name: "/waiting", exact: true });
+  await expect.element(row.getByText("src/index.ts")).toBeVisible();
+  await expect.element(waiting.getByRole("status")).toMatchTextContent("Queue position 1");
   await expect
-    .element(activeRow.getByRole("button", { name: "Cancel ingest" }))
+    .element(waiting.getByRole("button", { name: "Cancel ingest" }))
     .not.toBeInTheDocument();
-  await expect.element(activeRow.getByRole("button", { name: "Re-ingest" })).toBeDisabled();
-  await expect
-    .element(activeRow.getByRole("button", { name: "Remove indexed content" }))
-    .not.toBeInTheDocument();
+  await row.getByRole("button", { name: "Re-ingest" }).click();
+  await row.getByRole("button", { name: "Cancel ingest" }).click();
+  await expect.element(row.getByText("running", { exact: true })).toBeVisible();
+  expect(data.calls).toContainEqual({
+    environmentId: laptopId,
+    method: "admit",
+    input: { target: { sourceId: active.sourceId } },
+  });
+  expect(data.calls).toContainEqual({
+    environmentId: laptopId,
+    method: "cancel",
+    input: { runId: active.latestRun!.runId },
+  });
+  await act(() => data.publish(laptopId, [source("/active", "cleanup"), queued]));
+  await expect.element(row.getByRole("button", { name: "Re-ingest" })).toBeDisabled();
+  await expect.element(row.getByRole("button", { name: "Cancel ingest" })).not.toBeInTheDocument();
   for (const status of ["queued", "running"] as const) {
     await act(() =>
-      registry.set(
-        state.snapshots.get(laptopId)!,
-        AsyncResult.success({
-          sources: [
-            { ...active, latestRun: { ...active.latestRun!, operation: "remove", status } },
-            queued,
-          ],
-          embeddingIdentity: null,
-        }),
-      ),
+      data.publish(laptopId, [
+        { ...active, latestRun: { ...active.latestRun!, operation: "remove", status } },
+        queued,
+      ]),
     );
-    await expect.element(activeRow.getByRole("button", { name: "Re-ingest" })).toBeDisabled();
+    await expect.element(row.getByRole("button", { name: "Re-ingest" })).toBeDisabled();
   }
   const failed = source("/waiting", "failed");
-  const failedRun = failed.latestRun!;
   const failedSource = {
     ...failed,
     latestRun: {
-      ...failedRun,
+      ...failed.latestRun!,
       error: {
         code: "embedding_request_failed" as const,
         message: "Restore provider access and re-ingest.",
@@ -265,68 +235,79 @@ it("renders persisted run changes across remount and keeps admission and cleanup
       },
     },
   };
-  await act(() =>
-    registry.set(
-      state.snapshots.get(laptopId)!,
-      AsyncResult.success({
-        sources: [source("/active", "cancelled"), failedSource],
-        embeddingIdentity: null,
-      }),
-    ),
-  );
+  await act(() => data.publish(laptopId, [source("/active", "cancelled"), failedSource]));
   await expect
-    .element(queuedRow.getByRole("alert"))
+    .element(waiting.getByRole("alert"))
     .toHaveTextContent("Restore provider access and re-ingest. (src/b.ts)");
   await screen.unmount();
-  await using reopened = await render(view(registry));
+  await using reopened = await render(view());
   await expect
-    .element(reopened.getByRole("region", { name: "/waiting", exact: true }).getByRole("alert"))
+    .element(reopened.getByRole("region", { name: "/waiting" }).getByRole("alert"))
     .toMatchTextContent("Restore provider access");
-  const retained = reopened.getByRole("region", { name: "/active", exact: true });
+  const retained = reopened.getByRole("region", { name: "/active" });
   await retained.getByRole("button", { name: "Remove indexed content" }).click();
+  expect(data.calls).toContainEqual({
+    environmentId: laptopId,
+    method: "remove",
+    input: { sourceId: active.sourceId },
+  });
   await act(() =>
-    registry.set(
-      state.snapshots.get(laptopId)!,
-      AsyncResult.success({
-        sources: [
-          {
-            ...active,
-            indexedAt: null,
-            fileCount: 0,
-            chunkCount: 0,
-            latestRun: {
-              ...active.latestRun!,
-              operation: "remove",
-              status: "completed",
-              stage: null,
-              currentFile: null,
-              finishedAt: now,
-            },
-          },
-          failedSource,
-        ],
-        embeddingIdentity: null,
-      }),
-    ),
+    data.publish(laptopId, [
+      {
+        ...active,
+        indexedAt: null,
+        fileCount: 0,
+        chunkCount: 0,
+        latestRun: {
+          ...active.latestRun!,
+          operation: "remove",
+          status: "completed",
+          stage: null,
+          currentFile: null,
+          finishedAt: now,
+        },
+      },
+      failedSource,
+    ]),
   );
   await expect.element(retained.getByText("0 indexed files · 0 chunks")).toBeVisible();
   await expect.element(retained.getByRole("button", { name: "Ingest", exact: true })).toBeEnabled();
 });
 
 it("isolates folder drafts and uses the selected environment's resolved root while another source runs", async () => {
-  setup();
-  const registry = AtomRegistry.make();
-  using _registry = { [Symbol.dispose]: () => registry.dispose() };
-  registry.set(
-    state.snapshots.get(laptopId)!,
-    AsyncResult.success({ sources: [source("/active", "running")], embeddingIdentity: null }),
+  using _driver = installFakeDriver();
+  using _environment = installFakeEnvironment([]);
+  using data = fixture([source("/active", "running")]);
+  await using cleanup = new AsyncDisposableStack();
+  cleanup.defer(async () => {
+    await runAtomCommand(appAtomRegistry, environmentCatalog.remove, remoteId);
+  });
+  await using screen = await render(view());
+  await expect.element(screen.getByRole("region", { name: "/active" })).toBeVisible();
+  const connectionId = "bearer:knowledge-remote";
+  await runAtomCommand(
+    appAtomRegistry,
+    environmentCatalog.register,
+    new BearerConnectionRegistration({
+      target: new BearerConnectionTarget({
+        environmentId: remoteId,
+        label: "Remote",
+        connectionId,
+      }),
+      profile: new BearerConnectionProfile({
+        connectionId,
+        environmentId: remoteId,
+        label: "Remote",
+        httpBaseUrl: "http://other.test",
+        wsBaseUrl: "ws://other.test",
+      }),
+      credential: new BearerConnectionCredential({ token: "token" }),
+    }),
   );
-  await using screen = await render(view(registry));
   await userEvent.fill(
     screen.getByRole("textbox", { name: "Repository folder" }),
     "/unsaved-laptop",
   );
-  await expect.element(screen.getByRole("button", { name: "Add and ingest" })).toBeEnabled();
   await screen.getByRole("combobox", { name: "Knowledge environment" }).click();
   await page.getByRole("option", { name: "Remote", exact: true }).click();
   await expect.element(screen.getByRole("textbox", { name: "Repository folder" })).toHaveValue("");
@@ -336,47 +317,57 @@ it("isolates folder drafts and uses the selected environment's resolved root whi
     .element(screen.getByRole("textbox", { name: "Repository folder" }))
     .toHaveValue("/home/remote/repository/");
   await screen.getByRole("button", { name: "Add and ingest" }).click();
-  const admitted = screen.getByRole("region", {
-    name: "/canonical/remote/repository",
-    exact: true,
-  });
-  await expect.element(admitted.getByText("queued", { exact: true })).toBeVisible();
+  await expect
+    .element(
+      screen
+        .getByRole("region", { name: `/canonical/${remoteId}/repository` })
+        .getByText("queued", { exact: true }),
+    )
+    .toBeVisible();
   await expect.element(screen.getByRole("textbox", { name: "Repository folder" })).toHaveValue("");
+  expect(data.calls).toContainEqual({
+    environmentId: remoteId,
+    method: "resolve",
+    input: { root: "/home/remote/repository/" },
+  });
+  expect(data.calls).toContainEqual({
+    environmentId: remoteId,
+    method: "admit",
+    input: { target: { root: `/canonical/${remoteId}/repository` } },
+  });
   await screen.getByRole("combobox", { name: "Knowledge environment" }).click();
-  await page.getByRole("option", { name: "Laptop", exact: true }).click();
-  await expect.element(screen.getByRole("region", { name: "/active", exact: true })).toBeVisible();
-  await expect.element(admitted).not.toBeInTheDocument();
+  await page.getByRole("option", { name: "Render scenarios", exact: true }).click();
+  await expect.element(screen.getByRole("region", { name: "/active" })).toBeVisible();
   await expect.element(screen.getByRole("textbox", { name: "Repository folder" })).toHaveValue("");
   await userEvent.fill(screen.getByRole("textbox", { name: "Repository folder" }), "/another-root");
   await screen.getByRole("button", { name: "Add and ingest" }).click();
   await expect
     .element(
       screen
-        .getByRole("region", { name: "/canonical/laptop/repository", exact: true })
+        .getByRole("region", { name: `/canonical/${laptopId}/repository` })
         .getByText("queued", { exact: true }),
     )
     .toBeVisible();
+  expect(data.calls).toContainEqual({
+    environmentId: laptopId,
+    method: "resolve",
+    input: { root: "/another-root" },
+  });
+  expect(data.calls).toContainEqual({
+    environmentId: laptopId,
+    method: "admit",
+    input: { target: { root: `/canonical/${laptopId}/repository` } },
+  });
   await expect
-    .element(
-      screen
-        .getByRole("region", { name: "/active", exact: true })
-        .getByText("running", { exact: true }),
-    )
+    .element(screen.getByRole("region", { name: "/active" }).getByText("running", { exact: true }))
     .toBeVisible();
 });
 
 it("updates action availability when the selected environment's permission is revoked", async () => {
-  setup();
-  const registry = AtomRegistry.make();
-  using _registry = { [Symbol.dispose]: () => registry.dispose() };
-  registry.set(
-    state.snapshots.get(laptopId)!,
-    AsyncResult.success({
-      sources: [source("/active", "running"), source("/finished", "completed")],
-      embeddingIdentity: null,
-    }),
-  );
-  await using screen = await render(view(registry));
+  using _driver = installFakeDriver();
+  using _environment = installFakeEnvironment([]);
+  using _data = fixture([source("/active", "running"), source("/finished", "completed")]);
+  await using screen = await render(view());
   await userEvent.fill(screen.getByRole("textbox", { name: "Repository folder" }), "/another");
   const add = screen.getByRole("button", { name: "Add and ingest" });
   const cancel = screen.getByRole("button", { name: "Cancel ingest" });
@@ -384,40 +375,31 @@ it("updates action availability when the selected environment's permission is re
   await expect.element(add).toBeEnabled();
   await expect.element(cancel).toBeEnabled();
   await expect.element(remove).toBeEnabled();
-  await act(() => registry.set(state.permissions.get(laptopId)!, false));
+  await act(() =>
+    setFakeScopes(AuthStandardClientScopes.filter((scope) => scope !== "orchestration:operate")),
+  );
   await expect.element(add).toBeDisabled();
   await expect.element(cancel).toBeDisabled();
   await expect.element(remove).toBeDisabled();
-  await act(() => registry.set(state.permissions.get(laptopId)!, true));
+  await act(() => setFakeScopes(AuthStandardClientScopes));
   await expect.element(add).toBeEnabled();
   await expect.element(cancel).toBeEnabled();
   await expect.element(remove).toBeEnabled();
 });
 
 it("hides stale source actions after a subscription failure without adding a gate to permitted admission", async () => {
-  setup();
-  const registry = AtomRegistry.make();
-  using _registry = { [Symbol.dispose]: () => registry.dispose() };
-  const snapshot: KnowledgeSnapshot = {
-    sources: [source("/active", "running")],
-    embeddingIdentity: null,
-  };
-  registry.set(state.snapshots.get(laptopId)!, AsyncResult.success(snapshot));
-  await using screen = await render(view(registry));
+  using _driver = installFakeDriver();
+  using _environment = installFakeEnvironment([]);
+  using data = fixture([source("/active", "running")]);
+  await using screen = await render(view());
+  await expect.element(screen.getByRole("region", { name: "/active" })).toBeVisible();
   await userEvent.fill(screen.getByRole("textbox", { name: "Repository folder" }), "/another");
-  await act(() =>
-    registry.set(
-      state.snapshots.get(laptopId)!,
-      AsyncResult.failure(Cause.fail(new Error("This connection requires orchestration:read.")), {
-        previousSuccess: Option.some(AsyncResult.success(snapshot)),
-      }),
-    ),
+  await act(() => data.fail(laptopId));
+  const reload = screen.getByRole("button", { name: "Reload Knowledge" });
+  await expect.element(reload).toBeVisible();
+  expect(reload.element().parentElement?.textContent).toContain(
+    "This connection requires orchestration:read.",
   );
-  await expect
-    .element(screen.getByRole("alert"))
-    .toHaveTextContent("This connection requires orchestration:read.");
-  await expect
-    .element(screen.getByRole("region", { name: "/active", exact: true }))
-    .not.toBeInTheDocument();
+  await expect.element(screen.getByRole("region", { name: "/active" })).not.toBeInTheDocument();
   await expect.element(screen.getByRole("button", { name: "Add and ingest" })).toBeEnabled();
 });

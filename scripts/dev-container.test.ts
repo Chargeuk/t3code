@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Exercises the dependency-free Docker launcher as a subprocess.
+// oxlint-disable effecttsgo/node-builtin-import -- Exercises the dependency-free Docker launcher as a subprocess.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
