@@ -66,6 +66,7 @@ export const RoutineStatus = Schema.Literals([
   "completed",
   "failed",
   "stopped",
+  "unresolved",
 ]);
 export type RoutineStatus = typeof RoutineStatus.Type;
 export const RoutineItemStatus = Schema.Literals([

@@ -29,6 +29,7 @@ const statusLabels = {
   completed: msg("Completed"),
   failed: msg("Failed"),
   stopped: msg("Stopped"),
+  unresolved: msg("Status unknown"),
   pending: msg("Pending"),
   skipped: msg("Skipped"),
 } satisfies Record<RoutineStatus | RoutineItemStatus, string>;
@@ -64,6 +65,9 @@ export function AgentRoutines(props: Props) {
 export function AgentCatalog(props: {
   readonly environmentId: EnvironmentId;
   readonly projectId: ProjectId;
+  readonly disabled: boolean;
+  readonly busy: boolean;
+  readonly onStart: (profileName: string) => void;
 }) {
   const [open, setOpen] = useState(false);
   const m = useMessages();
@@ -83,12 +87,20 @@ export function AgentCatalog(props: {
 function CatalogContents({
   environmentId,
   projectId,
+  disabled,
+  busy,
+  onStart,
 }: {
   readonly environmentId: EnvironmentId;
   readonly projectId: ProjectId;
+  readonly disabled: boolean;
+  readonly busy: boolean;
+  readonly onStart: (profileName: string) => void;
 }) {
   const m = useMessages();
   const theme = useTheme();
+  const [selection, setSelection] = useState<string | null>(null);
+  const canLaunch = useAtomValue(agentsEnvironment.agentLaunch.permissionAtom(environmentId));
   const result = useAtomValue(
     agentsEnvironment.agentCatalog({ environmentId, input: { projectId } }),
   );
@@ -110,6 +122,20 @@ function CatalogContents({
             <Text color={theme.foreground}>{agent.name}</Text>
             {agent.description ? <Text color={theme.secondary}>{agent.description}</Text> : null}
             {agent.disabledReason ? <Text color={theme.danger}>{agent.disabledReason}</Text> : null}
+            <Button
+              compact
+              label={m(msg("Select Agent"))}
+              disabled={disabled || busy || !canLaunch || !!agent.disabledReason}
+              onPress={() => setSelection(agent.name)}
+            />
+            {selection === agent.name ? (
+              <Button
+                compact
+                label={busy ? m(msg("Starting…")) : m(msg("Start"))}
+                disabled={disabled || busy || !canLaunch || !!agent.disabledReason}
+                onPress={() => onStart(agent.name)}
+              />
+            ) : null}
             {agent.routines.map((routine) => (
               <View key={routine.name} layout={{ paddingLeft: 12 }}>
                 <Text color={theme.secondary}>{routine.name}</Text>
@@ -177,7 +203,9 @@ function RoutineHistory({ environmentId, projectId, threadId }: Props) {
                   </Text>
                 ))}
                 {Array.from(
-                  new Set(item.knowledgeWarnings?.map((warning) => m(routineKnowledgeWarning(warning)))),
+                  new Set(
+                    item.knowledgeWarnings?.map((warning) => m(routineKnowledgeWarning(warning))),
+                  ),
                 ).map((warning) => (
                   <Text key={warning} color={theme.secondary}>
                     {warning}

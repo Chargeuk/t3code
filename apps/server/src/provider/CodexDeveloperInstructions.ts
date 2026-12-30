@@ -67,10 +67,9 @@ export function buildCodexAdditionalContext(
 }
 
 export function buildCodexProfileAdditionalContext(
-  instructions: string | ReadonlyArray<string>,
+  instructions: ReadonlyArray<string>,
 ): Record<string, V2AdditionalContextEntry> {
-  const segments = typeof instructions === "string" ? [instructions] : instructions;
-  const chunks = segments.flatMap((segment) =>
+  const chunks = instructions.flatMap((segment) =>
     splitStringByUtf8Bytes(segment, CODEX_ADDITIONAL_CONTEXT_VALUE_MAX_BYTES),
   );
   const width = Math.max(2, String(chunks.length).length);

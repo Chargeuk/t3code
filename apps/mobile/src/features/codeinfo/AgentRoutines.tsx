@@ -87,6 +87,7 @@ export function AgentRoutinesPanel({
     completed: gt`Completed`,
     failed: gt`Failed`,
     stopped: gt`Stopped`,
+    unresolved: gt`Status unknown`,
     pending: gt`Pending`,
     skipped: gt`Skipped`,
   };

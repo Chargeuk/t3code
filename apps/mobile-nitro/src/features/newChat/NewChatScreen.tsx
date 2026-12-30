@@ -9,6 +9,7 @@ import {
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { createWorktreeWhileTyping } from "@t3tools/client-runtime/state/vcs";
 import { AuthFilesystemReadScope } from "@t3tools/contracts/auth";
+import { CommandId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { OrchestrationMessageContext } from "@t3tools/contracts/composerContext";
 import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
 import { truncate } from "@t3tools/shared/String";
@@ -22,10 +23,14 @@ import { Text, View } from "nitro-ui-renderer";
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import { useIsFocused } from "../../lib/screenState.ts";
 import { onAppStateChange } from "../../platform/deviceSignals.ts";
+import { randomUUID } from "../../platform/native.ts";
 import type { DetailRoutes } from "../../routes.ts";
+import { agentsEnvironment } from "../../state/codeinfo/agents.ts";
 import {
   type DraftAttachment,
   draftAttachmentsAtom,
+  draftImportsPending,
+  readDraftAttachments,
   useDraftImportsPending,
 } from "../../state/composerAttachments.ts";
 import {
@@ -148,6 +153,13 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const [submitting, setSubmitting] = useState(false);
   const [openingScratch, setOpeningScratch] = useState(false);
+  const [launchingAgent, setLaunchingAgent] = useState(false);
+  const agentLaunchBusy = useRef(false);
+  const agentLaunchAttempt = useRef<{
+    key: string;
+    commandId: CommandId;
+    threadId: ThreadId;
+  } | null>(null);
   // The Duo's keyboard (folded, or unfolded in landscape) leaves no room for the hero, so its pickers move above the draft
   // like apps/mobile. Taller screens keep the hero; the keyboard's height is not known here.
   const [focused, setFocused] = useState(false);
@@ -343,7 +355,7 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
     attachments: ReadonlyArray<DraftAttachment>,
     mentions: OrchestrationMessageContext | undefined,
   ) => {
-    if (submitting) return m(msg("Starting the thread…"));
+    if (submitting || agentLaunchBusy.current) return m(msg("Starting the thread…"));
     if (cloning) return m(msg("Wait for the project clone to finish."));
     const ready = environmentId !== null && readEnvironmentReady(environmentId);
     if (ready && branchesResult._tag === "Initial" && project !== null && !isScratchDraft)
@@ -383,6 +395,97 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
       }
       resetNewChat(effective);
       return null;
+    });
+  };
+
+  const startAgent = async (profileName: string) => {
+    if (
+      agentLaunchBusy.current ||
+      submitting ||
+      cloning ||
+      !environmentReady ||
+      !draftReady ||
+      hasContent ||
+      appAtomRegistry.get(composerDraftsAtom)[draftKey]?.text.trim() ||
+      readDraftAttachments(draftKey).length > 0 ||
+      draftImportsPending(draftKey) ||
+      draft.pullRequestReference ||
+      draft.group ||
+      (!isScratchDraft && branchesResult._tag === "Initial") ||
+      !navigation.isFocused() ||
+      appAtomRegistry.get(newChatDraftAtom) !== draft ||
+      environmentId === null ||
+      project === null ||
+      !appAtomRegistry.get(agentsEnvironment.agentLaunch.permissionAtom(environmentId))
+    ) {
+      return;
+    }
+    const input = {
+      projectId: project.id,
+      profileName,
+      ...(settings.modelSelection === undefined ? {} : { modelSelection: settings.modelSelection }),
+      ...(settings.runtimeMode === undefined ? {} : { runtimeMode: settings.runtimeMode }),
+      workspaceStrategy:
+        workspaceMode === "worktree"
+          ? {
+              type: "worktree" as const,
+              baseRef: baseBranch ?? "HEAD",
+              ...(context.startFromOrigin ? { startFromOrigin: true } : {}),
+              ...(draft.repositories === null
+                ? {}
+                : { repositories: draft.repositories.map((path) => ({ path })) }),
+            }
+          : { type: "root" as const },
+    };
+    const key = JSON.stringify([environmentId, draft.threadId, input]);
+    const attempt =
+      agentLaunchAttempt.current?.key === key
+        ? agentLaunchAttempt.current
+        : { key, commandId: CommandId.make(randomUUID()), threadId: ThreadId.make(randomUUID()) };
+    agentLaunchAttempt.current = attempt;
+    agentLaunchBusy.current = true;
+    setLaunchingAgent(true);
+    const result = await runAtomCommand(
+      appAtomRegistry,
+      agentsEnvironment.agentLaunch,
+      {
+        environmentId,
+        input: {
+          ...input,
+          commandId: attempt.commandId,
+          threadId: attempt.threadId,
+          reuseExistingThread: false,
+        },
+      },
+      { reportFailure: false },
+    );
+    agentLaunchBusy.current = false;
+    setLaunchingAgent(false);
+    if (result._tag === "Failure") {
+      const detail =
+        errorDisplayMessage(squashAtomCommandFailure(result), mNow) ?? mNow(msg("Try again."));
+      alert(
+        mNow(msg("Could not start thread")),
+        mNow(msg`Could not start the Agent or Routine: ${{ detail }}`),
+      );
+      return;
+    }
+    agentLaunchAttempt.current = null;
+    if (
+      !navigation.isFocused() ||
+      appAtomRegistry.get(newChatDraftAtom) !== draft ||
+      appAtomRegistry.get(composerDraftsAtom)[draftKey]?.text.trim() ||
+      readDraftAttachments(draftKey).length > 0 ||
+      draftImportsPending(draftKey)
+    ) {
+      return;
+    }
+    dismissKeyboard();
+    navigation.push("Thread", {
+      environmentId,
+      threadId: result.value.threadId,
+      title: profileName,
+      subtitle: project.title,
     });
   };
 
@@ -541,6 +644,18 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
               key={`${environmentId}:${project.id}`}
               environmentId={environmentId}
               projectId={project.id}
+              disabled={
+                submitting ||
+                cloning ||
+                !environmentReady ||
+                !draftReady ||
+                hasContent ||
+                !!draft.pullRequestReference ||
+                !!draft.group ||
+                (!isScratchDraft && branchesResult._tag === "Initial")
+              }
+              busy={launchingAgent}
+              onStart={(profileName) => void startAgent(profileName)}
             />
           ) : null}
           {editing ? contextControls : null}

@@ -2985,17 +2985,6 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           }
           const requirements = result.value;
           if (
-            requirements != null &&
-            ((settings.webSearch !== undefined &&
-              requirements.allowedWebSearchModes === undefined) ||
-              (settings.viewImage !== undefined && requirements.featureRequirements === undefined))
-          ) {
-            return yield* new ProviderAdapter.ProviderAdapterProtocolError({
-              driver: CODEX_PROVIDER,
-              detail: "Codex profile setting requirements are unavailable",
-            });
-          }
-          if (
             settings.webSearch !== undefined &&
             requirements?.allowedWebSearchModes != null &&
             !requirements.allowedWebSearchModes.includes(settings.webSearch)

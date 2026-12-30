@@ -52,7 +52,7 @@ const RecordSchema = Schema.Struct({
   waitMode: Schema.optionalKey(Schema.Literals(["terminal", "delegated"])),
   threadId: Schema.NullOr(ThreadId),
   currentStep: Schema.Number,
-  status: Schema.Union([Agents.RoutineStatus, Schema.Literal("unresolved")]),
+  status: Agents.RoutineStatus,
   stopRequested: Schema.Boolean,
   version: Schema.Number,
   updatedAt: IsoDateTime,

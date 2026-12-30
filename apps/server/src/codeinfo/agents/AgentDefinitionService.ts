@@ -65,7 +65,6 @@ export interface AgentSummary {
 export interface RoutineSummary {
   readonly commandName: string;
   readonly description?: string;
-  readonly stepCount?: number;
   readonly disabledReason?: string;
 }
 export interface AgentDefinition {
@@ -170,6 +169,7 @@ const make = Effect.gen(function* () {
     relativePath: string,
     operation: string,
     preserveBom = false,
+    rejectDangling = false,
   ) {
     const isLinux = (yield* HostProcess.Platform) === "linux";
     const candidate = yield* workspacePaths
@@ -177,13 +177,32 @@ const make = Effect.gen(function* () {
       .pipe(Effect.mapError((cause) => failure(operation, relativePath, "invalid path", cause)));
     return yield* Effect.tryPromise({
       try: async () => {
-        let realRoot: string;
+        let realRoot: string | undefined;
         let realFile: string;
         try {
           realRoot = await NodeFSP.realpath(root);
           realFile = await NodeFSP.realpath(candidate.absolutePath);
         } catch (cause) {
-          if ((cause as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+          if ((cause as NodeJS.ErrnoException).code === "ENOENT") {
+            if (rejectDangling && realRoot !== undefined) {
+              let parent: string;
+              try {
+                parent = await NodeFSP.realpath(path.dirname(candidate.absolutePath));
+              } catch (parentCause) {
+                if ((parentCause as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+                throw parentCause;
+              }
+              if (!within(realRoot, parent)) throw new Error("outside authorized root", { cause });
+              try {
+                await NodeFSP.lstat(path.join(parent, path.basename(candidate.absolutePath)));
+              } catch (statCause) {
+                if ((statCause as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+                throw statCause;
+              }
+              throw cause;
+            }
+            return undefined;
+          }
           throw cause;
         }
         if (!within(realRoot, realFile)) throw new Error("outside authorized root");
@@ -227,8 +246,10 @@ const make = Effect.gen(function* () {
       root,
       catalogFile(origin, `${name}/config.toml`),
       "read profile",
+      false,
+      true,
     );
-    if (configText === undefined) return yield* failure("read profile", name, "profile not found");
+    if (configText === undefined) return undefined;
     const config = yield* Effect.try({
       try: () => parseToml(configText),
       catch: (cause) => failure("decode profile", name, "invalid TOML", cause),
@@ -370,20 +391,9 @@ const make = Effect.gen(function* () {
     if (input.origin && !available.some((origin) => sameOrigin(origin, input.origin!)))
       return yield* failure("resolve profile", input.name, "catalog origin unavailable");
     for (const origin of input.origin ? [input.origin] : available) {
-      const text = yield* read(
-        origin.root,
-        catalogFile(origin, `${input.name}/config.toml`),
-        "resolve profile",
-      );
-      if (text !== undefined) return yield* loadProfile(origin, input.name);
-      const present = yield* fs
-        .exists(path.join(catalogRoot(origin), input.name))
-        .pipe(
-          Effect.mapError((cause) =>
-            failure("resolve profile", input.name, "unreadable profile", cause),
-          ),
-        );
-      if (input.origin || present)
+      const profile = yield* loadProfile(origin, input.name);
+      if (profile !== undefined) return profile;
+      if (input.origin)
         return yield* failure("resolve profile", input.name, "profile not found at origin");
     }
     return yield* failure("resolve profile", input.name, "profile not found");
@@ -402,6 +412,7 @@ const make = Effect.gen(function* () {
           if (!validName(name) || seen.has(name)) continue;
           const entry = yield* Effect.result(loadProfile(origin, name));
           if (entry._tag === "Success") {
+            if (entry.success === undefined) continue;
             seen.add(name);
             summaries.push({
               name,
@@ -521,7 +532,6 @@ const make = Effect.gen(function* () {
         summaries.push({
           commandName,
           description: result.success.Description,
-          stepCount: result.success.items.length,
         });
       else summaries.push({ commandName, disabledReason: result.failure.reason });
     }

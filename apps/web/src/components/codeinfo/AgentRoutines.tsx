@@ -97,6 +97,8 @@ export function AgentRoutines(props: {
         return gt`Failed`;
       case "stopped":
         return gt`Stopped`;
+      case "unresolved":
+        return gt`Status unknown`;
       case "skipped":
         return gt`Skipped`;
       case "success":
