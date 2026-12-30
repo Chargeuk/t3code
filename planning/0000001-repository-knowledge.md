@@ -1,5 +1,11 @@
 # Story 0000001 – Repository Knowledge
 
+> **Current state (2026-12-30)**
+>
+> T3 `1adafa8928` and CodeInfo2 `a3e5efd17` (formerly `c90c52559`) have moved on from the historical shared-migration design below. Only the old migration instructions are superseded; the historical evidence remains valid. T3's scoped [server setup](../apps/server/src/server.ts) opens [CodeInfo SQLite](../apps/server/src/codeinfo/Sqlite.ts), which registers source modules in `apps/server/src/codeinfo/Migrations/` and applies them to `userdata/codeinfo.sqlite`. Put all fork database additions exclusively there, never in T3 `statev2.sqlite` or its migration registry. Retain the existing `knowledge/` files, keep future fork logic in dedicated `codeinfo/` folders, and use minimal native registrations.
+>
+> For future consideration only, CodeInfo2's [bounded private AST batch writer](../../codeInfo2/server/src/ingest/astBatchWriter.ts) and [pending AST rebuild behavior](../../codeInfo2/server/src/ingest/ingestJob.ts) on unchanged vectors may inform batching or explicit rebuild design. T3's [live ingestion](../apps/server/src/knowledge/RepositoryKnowledgeLive.ts) currently accumulates payloads and rebuilds on missing coverage or relevant deltas, while [KnowledgeRepository](../apps/server/src/knowledge/KnowledgeRepository.ts) already publishes atomically. These CodeInfo2 behaviors are not ported or measured in T3 and do not reopen completed work.
+
 ## Implementation Plan
 
 ### Description
