@@ -7,13 +7,18 @@ import type { RoutineItemStatus, RoutineStatus } from "@t3tools/contracts/codein
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { msg } from "gt-i18n";
 import { useState } from "react";
+import { useRoute } from "nitro-ui-navigation";
 import { ScrollView, ScrollViewContent, Text, View } from "nitro-ui-renderer";
 
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
+import type { DetailRoutes } from "../../routes.ts";
 import { agentsEnvironment } from "../../state/codeinfo/agents.ts";
 import { environmentPresentations } from "../../state/environments.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
+import { environmentThreadShells } from "../../state/threads.ts";
 import { Button } from "../../ui/Button.tsx";
+import { NavigationBar } from "../../ui/NavigationBar.tsx";
+import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { alert } from "../../ui/uikit.ts";
 
@@ -84,18 +89,49 @@ export function AgentCatalog(props: {
   );
 }
 
+export function AgentRoutinesScreen() {
+  const params = useRoute().params as DetailRoutes["ThreadAgentRoutines"];
+  const m = useMessages();
+  const theme = useTheme();
+  const shell = useAtomValue(
+    environmentThreadShells.threadShellAtom({
+      environmentId: params.environmentId,
+      threadId: params.threadId,
+    }),
+  );
+  const available =
+    shell !== null && shell.projectId === params.projectId && shell.deletedAt === null;
+  return (
+    <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
+      <NavigationBar title={{ text: m(msg("Agents and Routines")) }} />
+      <ScrollPage paddingHorizontal={20} paddingTop={8} paddingBottom={24}>
+        {available ? (
+          <>
+            <CatalogContents {...params} disabled busy={false} onStart={() => {}} readOnly />
+            <RoutineHistory {...params} validateScope />
+          </>
+        ) : (
+          <Text color={theme.secondary}>{m(msg("Thread not found"))}</Text>
+        )}
+      </ScrollPage>
+    </View>
+  );
+}
+
 function CatalogContents({
   environmentId,
   projectId,
   disabled,
   busy,
   onStart,
+  readOnly,
 }: {
   readonly environmentId: EnvironmentId;
   readonly projectId: ProjectId;
   readonly disabled: boolean;
   readonly busy: boolean;
   readonly onStart: (profileName: string) => void;
+  readonly readOnly?: boolean;
 }) {
   const m = useMessages();
   const theme = useTheme();
@@ -122,13 +158,15 @@ function CatalogContents({
             <Text color={theme.foreground}>{agent.name}</Text>
             {agent.description ? <Text color={theme.secondary}>{agent.description}</Text> : null}
             {agent.disabledReason ? <Text color={theme.danger}>{agent.disabledReason}</Text> : null}
-            <Button
-              compact
-              label={m(msg("Select Agent"))}
-              disabled={disabled || busy || !canLaunch || !!agent.disabledReason}
-              onPress={() => setSelection(agent.name)}
-            />
-            {selection === agent.name ? (
+            {!readOnly ? (
+              <Button
+                compact
+                label={m(msg("Select Agent"))}
+                disabled={disabled || busy || !canLaunch || !!agent.disabledReason}
+                onPress={() => setSelection(agent.name)}
+              />
+            ) : null}
+            {!readOnly && selection === agent.name ? (
               <Button
                 compact
                 label={busy ? m(msg("Starting…")) : m(msg("Start"))}
@@ -154,7 +192,9 @@ function CatalogContents({
   );
 }
 
-function RoutineHistory({ environmentId, projectId, threadId }: Props) {
+function RoutineHistory({ environmentId, projectId, threadId, validateScope }: Props & {
+  readonly validateScope?: boolean;
+}) {
   const m = useMessages();
   const theme = useTheme();
   const result = useAtomValue(
@@ -231,6 +271,13 @@ function RoutineHistory({ environmentId, projectId, threadId }: Props) {
                 disabled={stopping !== null}
                 onPress={() => {
                   if (stopping !== null) return;
+                  if (validateScope) {
+                    const shell = appAtomRegistry.get(
+                      environmentThreadShells.threadShellAtom({ environmentId, threadId }),
+                    );
+                    if (shell === null || shell.projectId !== projectId || shell.deletedAt !== null)
+                      return;
+                  }
                   setStopping(invocation.invocationId);
                   void runAtomCommand(
                     appAtomRegistry,

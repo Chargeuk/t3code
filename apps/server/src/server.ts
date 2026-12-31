@@ -89,6 +89,7 @@ import * as AgentProfileLookup from "./codeinfo/agents/AgentProfileLookup.ts";
 import * as AgentDefinitionService from "./codeinfo/agents/AgentDefinitionService.ts";
 import * as AgentRoutineRepository from "./codeinfo/agents/AgentRoutineRepository.ts";
 import * as NamedAgentService from "./codeinfo/agents/NamedAgentService.ts";
+import * as RoutineService from "./codeinfo/agents/RoutineService.ts";
 import * as PullRequestFilesViewed from "./persistence/PullRequestFilesViewed.ts";
 import * as PullRequestReviewGuides from "./persistence/PullRequestReviewGuides.ts";
 import * as PullRequestReviewGuideService from "./pullRequest/PullRequestReviewGuideService.ts";
@@ -942,6 +943,8 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   ),
 )
   .pipe(
+    Layer.provideMerge(RoutineService.layer),
+    Layer.provideMerge(layerAgentDefinitions),
     Layer.provideMerge(layerAgentRepository),
     Layer.provideMerge(
       NamedAgentService.layer.pipe(
@@ -1257,6 +1260,33 @@ export const layerApplication = Layer.unwrap(
         yield* startup.awaitCommandReady.pipe(
           Effect.andThen(receiver.announceServerReady),
           Effect.ignore,
+          Effect.forkScoped,
+        );
+      }),
+    );
+    const layerRoutineRecovery = Layer.effectDiscard(
+      Effect.gen(function* () {
+        const startup = yield* ServerRuntimeStartup.ServerRuntimeStartup;
+        const repository = yield* AgentRoutineRepository.AgentRoutineRepository;
+        const routines = yield* RoutineService.RoutineService;
+        yield* startup.awaitCommandReady.pipe(
+          Effect.andThen(repository.listRecoverable()),
+          Effect.flatMap((records) =>
+            Effect.forEach(
+              records,
+              (record) =>
+                routines.reconcileAccepted(record.invocationId).pipe(
+                  Effect.catch((cause) =>
+                    Effect.logWarning("Routine recovery failed", {
+                      invocationId: record.invocationId,
+                      cause,
+                    }),
+                  ),
+                ),
+              { discard: true },
+            ),
+          ),
+          Effect.catch((cause) => Effect.logWarning("Routine recovery unavailable", { cause })),
           Effect.forkScoped,
         );
       }),
@@ -1577,6 +1607,7 @@ export const layerApplication = Layer.unwrap(
       layerRoutes,
       layerHttpListening,
       layerDesktopReadySignal,
+      layerRoutineRecovery,
       layerRuntimeState.pipe(Layer.provide(layerLauncher)),
       layerCloudDesiredLinkReconcile,
       HeapSnapshot.layer,

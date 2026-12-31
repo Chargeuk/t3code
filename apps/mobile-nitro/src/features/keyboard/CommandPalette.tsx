@@ -131,6 +131,7 @@ const ACTION_ICONS: Readonly<Record<string, string>> = {
   archive: "archivebox",
   triage: "stethoscope",
   agents: "person.2",
+  agentRoutines: "person.2",
   files: "doc.text",
   terminal: "terminal",
   review: "doc.plaintext",
@@ -568,6 +569,30 @@ function OpenCommandPaletteContent() {
     }
 
     if (activeThreadRef) {
+      if (activeThread && activeProject) {
+        const projectId = activeThread.projectId;
+        actions.push({
+          key: "agentRoutines",
+          kind: "action",
+          title: m(msg("Agents and Routines")),
+          searchTerms: ["agents", "routines"],
+          run: () => {
+            const current = appAtomRegistry.get(activeNavigationRouteAtom);
+            const shell = appAtomRegistry.get(
+              environmentThreadShells.threadShellAtom(activeThreadRef),
+            );
+            if (
+              current.threadRef?.environmentId !== activeThreadRef.environmentId ||
+              current.threadRef.threadId !== activeThreadRef.threadId ||
+              shell?.projectId !== projectId ||
+              shell.deletedAt !== null
+            ) {
+              return;
+            }
+            openTabDetail("Chats", "ThreadAgentRoutines", { ...activeThreadRef, projectId });
+          },
+        });
+      }
       const threadActions = [
         ["agents", m(msg("Agents")), ["agents", "subagents", "workers"]],
         ["files", m(msg("Go to file")), ["open", "files", "browse", "search"]],

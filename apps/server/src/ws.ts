@@ -150,7 +150,7 @@ import {
 import { AgentRpcError, type RoutineProgressInput } from "@t3tools/contracts/codeinfo/agents";
 import * as NamedAgents from "./codeinfo/agents/NamedAgentService.ts";
 import * as AgentRoutineRepository from "./codeinfo/agents/AgentRoutineRepository.ts";
-import { routineProgressSnapshot } from "./codeinfo/agents/RoutineService.ts";
+import * as RoutineService from "./codeinfo/agents/RoutineService.ts";
 import * as PeerClientPairing from "./peer/PeerClientPairing.ts";
 import * as PeerLinkRequests from "./peer/PeerLinkRequests.ts";
 import * as PeerLinks from "./peer/PeerLinks.ts";
@@ -3536,6 +3536,7 @@ const layerWsRpc = (
         const knowledge = yield* RepositoryKnowledge.RepositoryKnowledge;
         const namedAgents = yield* NamedAgents.NamedAgentService;
         const agentRoutines = yield* AgentRoutineRepository.AgentRoutineRepository;
+        const routineService = yield* RoutineService.RoutineService;
         const repositoryIdentityResolver =
           yield* RepositoryIdentityResolver.RepositoryIdentityResolver;
         const agentSessionScanner = yield* AgentSessionScanner.AgentSessionScanner;
@@ -4795,7 +4796,7 @@ const layerWsRpc = (
               yield* threadManagement.getProjectThreadRecords(input, []);
               const records = yield* agentRoutines.listForThread(input.projectId, input.threadId);
               return yield* Effect.try({
-                try: () => routineProgressSnapshot(records),
+                try: () => RoutineService.routineProgressSnapshot(records),
                 catch: (cause) => ({ _tag: "RoutineSnapshotError" as const, cause }),
               });
             },
@@ -4824,7 +4825,7 @@ const layerWsRpc = (
             ).pipe(
               Stream.mapEffect((records) =>
                 Effect.try({
-                  try: () => routineProgressSnapshot(records),
+                  try: () => RoutineService.routineProgressSnapshot(records),
                   catch: (cause) => ({ _tag: "RoutineSnapshotError" as const, cause }),
                 }),
               ),
@@ -4841,7 +4842,13 @@ const layerWsRpc = (
                   }),
               ),
             ),
-          [WS_METHODS.routineStop]: () => Effect.fail(new AgentRpcError({ code: "unavailable" })),
+          [WS_METHODS.routineStop]: (input) =>
+            routineService.stop(input).pipe(
+              Effect.tapError((cause) =>
+                Effect.logWarning("Routine stop request failed", { cause }),
+              ),
+              Effect.mapError(() => new AgentRpcError({ code: "execution_failed" })),
+            ),
           [WS_METHODS.knowledgeList]: (input) => knowledge.list(input),
           [WS_METHODS.knowledgeResolve]: (input) => knowledge.resolve(input),
           [WS_METHODS.knowledgeAdmit]: (input) => knowledge.admit(input),

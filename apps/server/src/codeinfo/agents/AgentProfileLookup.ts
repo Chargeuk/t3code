@@ -76,9 +76,7 @@ export const layer = Layer.effect(
             name: association.profileName,
             origin: association.origin,
           });
-          const unsupported = definition.unsupported.filter(
-            (item) => !item.startsWith("Raw MCP configuration excluded: "),
-          );
+          const unsupported = definition.unsupported;
           if (unsupported.length > 0) {
             return yield* new AgentProfileLookupError({
               threadId,

@@ -14,11 +14,13 @@ import { parse as parseToml } from "smol-toml";
 import { z } from "zod";
 
 import { McpServerName } from "@t3tools/contracts/agentTools";
+import { TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 
 import { parseCodexToml } from "../../mcp/AgentMcpServers.ts";
 import * as WorkspacePaths from "../../workspace/WorkspacePaths.ts";
 
+const decodeCatalogName = Schema.decodeUnknownOption(TrimmedNonEmptyString);
 const decodeRoutineJson = Schema.decodeEffect(Schema.fromJsonString(Schema.Unknown));
 const nonempty = z.string().trim().min(1);
 const routineSchema = z.strictObject({
@@ -81,6 +83,7 @@ export interface AgentDefinition {
     readonly webSearch?: string | boolean;
     readonly viewImage?: boolean;
   };
+  readonly invalidDefaults: ReadonlyArray<"provider" | "model" | "reasoningEffort">;
   readonly mcpServerNames: ReadonlyArray<string>;
   readonly unsupported: ReadonlyArray<string>;
 }
@@ -144,8 +147,16 @@ const make = Effect.gen(function* () {
     const relative = path.relative(root, target);
     return relative !== ".." && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative);
   };
-  const validName = (name: string) =>
-    name.length > 0 && name !== "." && name !== ".." && !/[\\/]/.test(name);
+  const validName = (name: string) => {
+    const decoded = decodeCatalogName(name);
+    return (
+      Option.isSome(decoded) &&
+      decoded.value === name &&
+      name !== "." &&
+      name !== ".." &&
+      !/[\\/]/.test(name)
+    );
+  };
   const catalogRoot = (origin: CatalogOrigin) =>
     origin.kind === "codeinfo" ? origin.root : path.join(origin.root, "t3_agents");
   const catalogFile = (origin: CatalogOrigin, relative: string) =>
@@ -331,7 +342,6 @@ const make = Effect.gen(function* () {
             unsupported.push(`Unsupported MCP server: ${serverName}`);
           } else {
             mcpServerNames.push(serverName);
-            unsupported.push(`Raw MCP configuration excluded: ${serverName}`);
           }
         }
       }
@@ -366,8 +376,15 @@ const make = Effect.gen(function* () {
         ].includes(key)
       )
         unsupported.push(`profile setting: ${key}`);
+    const provider = stringValue(config.codeinfo_provider);
     const model = stringValue(config.model);
     const reasoningEffort = stringValue(config.model_reasoning_effort);
+    const invalidDefaults: Array<"provider" | "model" | "reasoningEffort"> = [];
+    if (Object.hasOwn(config, "codeinfo_provider") && provider === undefined)
+      invalidDefaults.push("provider");
+    if (Object.hasOwn(config, "model") && model === undefined) invalidDefaults.push("model");
+    if (Object.hasOwn(config, "model_reasoning_effort") && reasoningEffort === undefined)
+      invalidDefaults.push("reasoningEffort");
     const viewImage = booleanValue(image);
     return {
       name,
@@ -375,7 +392,7 @@ const make = Effect.gen(function* () {
       ...(description === undefined ? {} : { description }),
       ...(systemPrompt === undefined ? {} : { systemPrompt }),
       defaults: {
-        provider: stringValue(config.codeinfo_provider) ?? "codex",
+        provider: provider ?? "codex",
         ...(model === undefined ? {} : { model }),
         ...(reasoningEffort === undefined ? {} : { reasoningEffort }),
         ...(reasoningSummary === undefined ? {} : { reasoningSummary }),
@@ -383,6 +400,7 @@ const make = Effect.gen(function* () {
         ...(typeof web === "string" || typeof web === "boolean" ? { webSearch: web } : {}),
         ...(viewImage === undefined ? {} : { viewImage }),
       },
+      invalidDefaults,
       mcpServerNames,
       unsupported,
     } satisfies AgentDefinition;
@@ -414,7 +432,11 @@ const make = Effect.gen(function* () {
           const name = item.name;
           if (item.type !== "Directory" && item.type !== "SymbolicLink" && item.type !== "Unknown")
             continue;
-          if (!validName(name) || seen.has(name)) continue;
+          if (!validName(name)) {
+            yield* Effect.logWarning("Ignored an invalid Agent catalog name");
+            continue;
+          }
+          if (seen.has(name)) continue;
           const entry = yield* Effect.result(loadProfile(origin, name));
           if (entry._tag === "Success") {
             if (entry.success === undefined) continue;
@@ -528,6 +550,7 @@ const make = Effect.gen(function* () {
         if (!entry.name.endsWith(".json")) continue;
         const name = entry.name.slice(0, -5);
         if (validName(name)) names.add(name);
+        else yield* Effect.logWarning("Ignored an invalid Routine catalog name");
       }
     }
     const summaries: RoutineSummary[] = [];

@@ -394,7 +394,12 @@ const make = Effect.gen(function* () {
             item.driver === definition.defaults.provider,
         ) ?? registry.find((item) => item.driver === definition.defaults.provider);
       let selection = input.modelSelection;
+      const hasReceipt = yield* threads.hasReceipt(input.commandId);
       if (selection === undefined) {
+        if (!hasReceipt && definition.invalidDefaults.includes("provider"))
+          return yield* error("launch", "invalid profile provider default");
+        if (!hasReceipt && definition.invalidDefaults.includes("model"))
+          return yield* error("launch", "invalid profile model default");
         if (provider === undefined)
           return yield* error("launch", "profile provider is not configured");
         const model =
@@ -403,6 +408,12 @@ const make = Effect.gen(function* () {
         if (model === undefined)
           return yield* error("launch", "profile provider has no default model");
         const effort = definition.defaults.reasoningEffort;
+        if (
+          !hasReceipt &&
+          provider.driver === "codex" &&
+          definition.invalidDefaults.includes("reasoningEffort")
+        )
+          return yield* error("launch", "invalid profile reasoning effort default");
         selection = yield* decodeModelSelection({
           instanceId: provider.instanceId,
           model,
@@ -414,7 +425,7 @@ const make = Effect.gen(function* () {
         );
       }
       // Replays must keep working after the provider catalog or project settings change.
-      if (!(yield* threads.hasReceipt(input.commandId))) {
+      if (!hasReceipt) {
         const instanceId = selection.instanceId;
         const cwd =
           input.workspaceStrategy?.type === "existing_worktree"

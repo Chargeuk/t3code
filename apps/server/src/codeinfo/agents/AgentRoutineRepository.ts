@@ -206,12 +206,30 @@ const make = Effect.gen(function* () {
     },
     (effect) => wrap("createOrGet", effect).pipe(Effect.uninterruptible),
   );
+  const decodeRows = Effect.fn("AgentRoutineRepository.decodeRows")(function* (
+    rows: ReadonlyArray<{ readonly invocation_id: string; readonly record_json: string }>,
+    operation: string,
+  ) {
+    const records: RoutineRecord[] = [];
+    for (const row of rows) {
+      const result = yield* Effect.result(decodeRecord(row.record_json));
+      if (result._tag === "Failure") {
+        yield* Effect.logWarning("Invalid Routine record", {
+          operation,
+          invocationId: row.invocation_id,
+          cause: result.failure._tag,
+        });
+      } else records.push(result.success);
+    }
+    return records;
+  });
   const listForThread = Effect.fn("AgentRoutineRepository.listForThread")(
     function* (projectId: ProjectId, threadId: ThreadId) {
       const rows = yield* sql<{
+        invocation_id: string;
         record_json: string;
-      }>`SELECT record_json FROM routine_invocations WHERE project_id = ${projectId} AND thread_id = ${threadId} ORDER BY rowid`;
-      return yield* Effect.forEach(rows, (row) => decodeRecord(row.record_json));
+      }>`SELECT invocation_id, record_json FROM routine_invocations WHERE project_id = ${projectId} AND thread_id = ${threadId} ORDER BY rowid`;
+      return yield* decodeRows(rows, "listForThread");
     },
     (effect) => wrap("listForThread", effect),
   );
@@ -236,9 +254,10 @@ const make = Effect.gen(function* () {
   const listRecoverable = Effect.fn("AgentRoutineRepository.listRecoverable")(
     function* () {
       const rows = yield* sql<{
+        invocation_id: string;
         record_json: string;
-      }>`SELECT record_json FROM routine_invocations WHERE status IN ('queued', 'running') ORDER BY rowid`;
-      return yield* Effect.forEach(rows, (row) => decodeRecord(row.record_json));
+      }>`SELECT invocation_id, record_json FROM routine_invocations WHERE status IN ('queued', 'running') ORDER BY rowid`;
+      return yield* decodeRows(rows, "listRecoverable");
     },
     (effect) => wrap("listRecoverable", effect),
   );
@@ -272,16 +291,24 @@ const make = Effect.gen(function* () {
   );
   const requestStop = Effect.fn("AgentRoutineRepository.requestStop")(
     function* (id: Agents.RoutineInvocationId, projectId: ProjectId, threadId: ThreadId) {
-      const now = DateTime.formatIso(yield* DateTime.now);
-      const rows =
-        yield* sql`UPDATE routine_invocations SET stop_requested = 1, version = version + 1, record_json = json_set(record_json, '$.stopRequested', json('true'), '$.version', version + 1, '$.updatedAt', ${now}) WHERE invocation_id = ${id} AND project_id = ${projectId} AND thread_id = ${threadId} AND status IN ('queued', 'running') AND stop_requested = 0 RETURNING invocation_id`;
-      if (rows.length) {
-        yield* PubSub.publish(changes, { projectId, threadId });
-        return true;
-      }
-      const existing =
-        yield* sql`SELECT invocation_id FROM routine_invocations WHERE invocation_id = ${id} AND project_id = ${projectId} AND thread_id = ${threadId} AND status IN ('queued', 'running') AND stop_requested = 1`;
-      return existing.length > 0;
+      const result = yield* sql.withTransaction(
+        Effect.gen(function* () {
+          const scoped = yield* sql<{
+            record_json: string;
+          }>`SELECT record_json FROM routine_invocations WHERE invocation_id = ${id} AND project_id = ${projectId} AND thread_id = ${threadId}`;
+          if (scoped[0] === undefined) return { applied: false, changed: false };
+          yield* decodeRecord(scoped[0].record_json);
+          const now = DateTime.formatIso(yield* DateTime.now);
+          const rows =
+            yield* sql`UPDATE routine_invocations SET stop_requested = 1, version = version + 1, record_json = json_set(record_json, '$.stopRequested', json('true'), '$.version', version + 1, '$.updatedAt', ${now}) WHERE invocation_id = ${id} AND project_id = ${projectId} AND thread_id = ${threadId} AND status IN ('queued', 'running') AND stop_requested = 0 RETURNING invocation_id`;
+          if (rows.length) return { applied: true, changed: true };
+          const existing =
+            yield* sql`SELECT invocation_id FROM routine_invocations WHERE invocation_id = ${id} AND project_id = ${projectId} AND thread_id = ${threadId} AND status IN ('queued', 'running') AND stop_requested = 1`;
+          return { applied: existing.length > 0, changed: false };
+        }),
+      );
+      if (result.changed) yield* PubSub.publish(changes, { projectId, threadId });
+      return result.applied;
     },
     (effect) => wrap("requestStop", effect).pipe(Effect.uninterruptible),
   );

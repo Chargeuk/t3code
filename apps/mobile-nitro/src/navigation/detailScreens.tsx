@@ -2,6 +2,7 @@ import { msg } from "gt-i18n";
 import { createStackNavigator } from "nitro-ui-navigation";
 
 import { BrowserPreviewScreen } from "../features/browser/BrowserPreviewScreen.tsx";
+import { AgentRoutinesScreen } from "../features/codeinfo/AgentRoutines.tsx";
 import { LocalPreviewScreen } from "../features/browser/LocalPreviewScreen.tsx";
 import { DevicePreviewScreen } from "../features/devices/DevicePreviewScreen.tsx";
 import { ThreadGroupEditSheet } from "../features/home/ThreadGroupEditSheet.tsx";
@@ -276,6 +277,11 @@ export function detailScreens(m: MessageResolver) {
         name="ThreadAgents"
         component={ThreadAgentsScreen}
         options={{ title: m(msg("Agents")) }}
+      />
+      <DetailStack.Screen
+        name="ThreadAgentRoutines"
+        component={AgentRoutinesScreen}
+        options={{ title: m(msg("Agents and Routines")) }}
       />
       <DetailStack.Screen
         name="ThreadBackgroundWork"

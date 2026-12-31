@@ -157,7 +157,7 @@ Agent profile still comes from its configured catalog. A selected profile stays 
 if that origin is unavailable, T3 does not silently select a same-named profile from another
 catalog.
 
-Routine definition files are JSON with a nonempty `Description` and an `items` array. Items use a
+Routine definition files are JSON with a nonempty `Description` and a nonempty `items` array. Items use a
 strict shape: a user message with `content` or `markdownFile`, or a re-ingest target of `sourceId`,
 `working`, or `plan_scope`. These files can be discovered, but Routine execution is not currently
 available through this route. You can start an empty named Agent thread or continue a thread

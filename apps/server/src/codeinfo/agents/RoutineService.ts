@@ -68,6 +68,9 @@ export class RoutineService extends Context.Service<
       input: Agents.AgentLaunchInput,
       options?: { readonly waitMode?: "terminal" | "delegated"; readonly timeoutMs?: number },
     ) => Effect.Effect<RoutineRecord, RoutineExecutionError>;
+    readonly reconcileAccepted: (
+      invocationId: Agents.RoutineInvocationId,
+    ) => Effect.Effect<void, RoutineExecutionError>;
     readonly stop: (
       input: Agents.RoutineStopInput,
     ) => Effect.Effect<Agents.RoutineStopResult, RoutineExecutionError>;
@@ -180,6 +183,130 @@ const make = Effect.gen(function* () {
     )
       return yield* fail("concurrent Knowledge progress");
     return { ...next, version: latest.version + 1 };
+  });
+  const settleAccepted = Effect.fn("RoutineService.settleAccepted")(function* (
+    previous: RoutineRecord,
+    timeoutMs: number,
+  ) {
+    const threadId = previous.threadId;
+    const waitMode = previous.waitMode;
+    if (threadId === null || waitMode === undefined || previous.active?.phase !== "accepted")
+      return yield* fail("reconcile invocation");
+    const active = previous.active;
+    if (
+      active.commandId === undefined ||
+      active.messageId === undefined ||
+      active.runId === undefined
+    )
+      return yield* fail("reconcile invocation");
+    const receipt = yield* receipts
+      .getByCommandId(active.commandId)
+      .pipe(Effect.mapError((cause) => fail("read receipt", cause)));
+    if (
+      Option.isNone(receipt) ||
+      receipt.value.status !== "accepted" ||
+      receipt.value.commandType !== "message.dispatch" ||
+      receipt.value.threadId !== threadId
+    )
+      return yield* fail("reconcile receipt");
+    const projection = yield* threads
+      .getProjectThreadRecords({ projectId: previous.projectId, threadId }, ["messages", "runs"], {
+        messageIds: [active.messageId],
+        runForMessageId: active.messageId,
+      })
+      .pipe(Effect.mapError((cause) => fail("reconcile message", cause)));
+    if (
+      !projection.messages.some(
+        (message) => message.id === active.messageId && message.runId === active.runId,
+      ) ||
+      !projection.runs.some((run) => run.id === active.runId)
+    )
+      return yield* fail("reconcile accepted run");
+    if (
+      previous.intentKey.startsWith("routine-v1:") &&
+      (active.preparedHash === undefined ||
+        !projection.messages.some(
+          (message) =>
+            message.id === active.messageId &&
+            hashTelemetryId(message.text) === active.preparedHash,
+        ))
+    )
+      return yield* fail("reconcile prepared message");
+    const result = yield* threads
+      .waitForThread({
+        projectId: previous.projectId,
+        threadId,
+        runId: active.runId,
+        timeoutMs,
+        ...(waitMode === "delegated" ? { untilDelegatedWorkSettled: true } : {}),
+      })
+      .pipe(Effect.mapError((cause) => fail("wait for run", cause)));
+    const finalRun = waitMode === "delegated" ? result.resultRun : result.run;
+    if (
+      result.timedOut ||
+      finalRun == null ||
+      !["completed", "failed", "cancelled", "interrupted", "rolled_back"].includes(finalRun.status)
+    )
+      return previous;
+    const success = finalRun.status === "completed";
+    const next: RoutineRecord = {
+      ...previous,
+      active: null,
+      currentStep: active.step + 1,
+      status: previous.stopRequested
+        ? "stopped"
+        : success
+          ? active.step === previous.totalSteps
+            ? "completed"
+            : "running"
+          : "failed",
+      items: previous.items.map((item) =>
+        item.step === active.step
+          ? {
+              ...item,
+              status: success ? "completed" : "failed",
+              resultRunId: finalRun.id,
+              outcome: success ? "success" : "failure",
+            }
+          : item,
+      ),
+      updatedAt: DateTime.formatIso(yield* DateTime.now),
+    };
+    if (
+      yield* repository
+        .replace(next, previous.version)
+        .pipe(Effect.mapError((cause) => fail("save progress", cause)))
+    )
+      return { ...next, version: previous.version + 1 };
+    const latest = yield* repository
+      .get(previous.invocationId)
+      .pipe(Effect.mapError((cause) => fail("reload progress", cause)));
+    if (
+      latest === null ||
+      latest.version !== previous.version + 1 ||
+      !latest.stopRequested ||
+      previous.stopRequested ||
+      encodeJson({
+        ...latest,
+        version: previous.version,
+        stopRequested: false,
+        updatedAt: previous.updatedAt,
+      }) !== encodeJson(previous)
+    )
+      return yield* fail("concurrent progress");
+    const stopped: RoutineRecord = {
+      ...next,
+      version: latest.version,
+      stopRequested: true,
+      status: "stopped",
+    };
+    if (
+      !(yield* repository
+        .replace(stopped, latest.version)
+        .pipe(Effect.mapError((cause) => fail("save stopped progress", cause))))
+    )
+      return yield* fail("concurrent progress");
+    return { ...stopped, version: latest.version + 1 };
   });
   const runExistingText: RoutineService["Service"]["runExistingText"] = Effect.fn(
     "RoutineService.runExistingText",
@@ -390,116 +517,8 @@ const make = Effect.gen(function* () {
             }
             return yield* finishKnowledge(previous);
           }
-          if (previous?.active?.phase === "accepted") {
-            const active = previous.active;
-            if (
-              active.commandId === undefined ||
-              active.messageId === undefined ||
-              active.runId === undefined
-            )
-              return yield* fail("reconcile invocation");
-            const receipt = yield* receipts
-              .getByCommandId(active.commandId)
-              .pipe(Effect.mapError((cause) => fail("read receipt", cause)));
-            if (
-              Option.isNone(receipt) ||
-              receipt.value.status !== "accepted" ||
-              receipt.value.commandType !== "message.dispatch" ||
-              receipt.value.threadId !== threadId
-            )
-              return yield* fail("reconcile receipt");
-            const projection = yield* threads
-              .getProjectThreadRecords(
-                { projectId: input.projectId, threadId },
-                ["messages", "runs"],
-                { messageIds: [active.messageId], runForMessageId: active.messageId },
-              )
-              .pipe(Effect.mapError((cause) => fail("reconcile message", cause)));
-            if (
-              !projection.messages.some(
-                (message) => message.id === active.messageId && message.runId === active.runId,
-              ) ||
-              !projection.runs.some((run) => run.id === active.runId)
-            )
-              return yield* fail("reconcile accepted run");
-            const result = yield* threads
-              .waitForThread({
-                projectId: input.projectId,
-                threadId,
-                runId: active.runId,
-                timeoutMs: options?.timeoutMs ?? 30000,
-                ...(waitMode === "delegated" ? { untilDelegatedWorkSettled: true } : {}),
-              })
-              .pipe(Effect.mapError((cause) => fail("wait for run", cause)));
-            const finalRun = waitMode === "delegated" ? result.resultRun : result.run;
-            if (
-              result.timedOut ||
-              finalRun == null ||
-              !["completed", "failed", "cancelled", "interrupted", "rolled_back"].includes(
-                finalRun.status,
-              )
-            )
-              return previous;
-            const success = finalRun.status === "completed";
-            const next: RoutineRecord = {
-              ...previous,
-              active: null,
-              currentStep: active.step + 1,
-              status: previous.stopRequested
-                ? "stopped"
-                : success
-                  ? active.step === previous.totalSteps
-                    ? "completed"
-                    : "running"
-                  : "failed",
-              items: previous.items.map((item) =>
-                item.step === active.step
-                  ? {
-                      ...item,
-                      status: success ? "completed" : "failed",
-                      resultRunId: finalRun.id,
-                      outcome: success ? "success" : "failure",
-                    }
-                  : item,
-              ),
-              updatedAt: DateTime.formatIso(yield* DateTime.now),
-            };
-            if (
-              yield* repository
-                .replace(next, previous.version)
-                .pipe(Effect.mapError((cause) => fail("save progress", cause)))
-            )
-              return { ...next, version: previous.version + 1 };
-            const latest = yield* repository
-              .get(invocationId)
-              .pipe(Effect.mapError((cause) => fail("reload progress", cause)));
-            if (
-              latest === null ||
-              latest.version !== previous.version + 1 ||
-              !latest.stopRequested ||
-              previous.stopRequested ||
-              encodeJson({
-                ...latest,
-                version: previous.version,
-                stopRequested: false,
-                updatedAt: previous.updatedAt,
-              }) !== encodeJson(previous)
-            )
-              return yield* fail("concurrent progress");
-            const stopped: RoutineRecord = {
-              ...next,
-              version: latest.version,
-              stopRequested: true,
-              status: "stopped",
-            };
-            if (
-              !(yield* repository
-                .replace(stopped, latest.version)
-                .pipe(Effect.mapError((cause) => fail("save stopped progress", cause))))
-            )
-              return yield* fail("concurrent progress");
-            return { ...stopped, version: latest.version + 1 };
-          }
+          if (previous?.active?.phase === "accepted")
+            return yield* settleAccepted(previous, options?.timeoutMs ?? 30000);
           return previous;
         });
         const recovered = yield* recover();
@@ -697,7 +716,7 @@ const make = Effect.gen(function* () {
           return { ...merged, version: latest.version + 1 };
         });
         if (record.status !== "running" && record.status !== "queued") return record;
-        if (record.waitMode !== waitMode || record.definitionFingerprint !== fingerprint)
+        if (record.definitionFingerprint !== fingerprint)
           return yield* fail("reconcile invocation");
         for (let index = record.currentStep - 1; index < definition.items.length; index++) {
           if (record.stopRequested) return record;
@@ -1078,6 +1097,62 @@ const make = Effect.gen(function* () {
       }),
     );
   });
+  const reconcileAccepted: RoutineService["Service"]["reconcileAccepted"] = Effect.fn(
+    "RoutineService.reconcileAccepted",
+  )(function* (invocationId) {
+    yield* locks.withLock(
+      CommandId.make(invocationId),
+      Effect.gen(function* () {
+        const record = yield* repository
+          .get(invocationId)
+          .pipe(Effect.mapError((cause) => fail("read invocation", cause)));
+        if (
+          record === null ||
+          !record.intentKey.startsWith("routine-v1:") ||
+          (record.status !== "running" && record.status !== "queued") ||
+          record.threadId === null ||
+          record.waitMode === undefined ||
+          record.active?.phase !== "accepted"
+        )
+          return;
+        const key = `routine-v1:${hashTelemetryId(
+          encodeJson([
+            record.invocationId,
+            record.projectId,
+            record.threadId,
+            record.profileName,
+            record.commandName,
+            record.startStep,
+            record.modelSelection ?? null,
+            record.waitMode,
+          ]),
+        )}`;
+        const active = record.active;
+        const itemKey = hashTelemetryId(encodeJson([CommandId.make(invocationId), active.step]));
+        if (
+          record.invocationId !== invocationId ||
+          record.intentKey !== key ||
+          active.waitMode !== record.waitMode ||
+          active.step !== record.currentStep ||
+          !record.items.some((item) => item.step === active.step && item.runId === active.runId) ||
+          active.commandId !== CommandId.make(`routine:${itemKey}`) ||
+          active.messageId !== MessageId.make(`routine:${itemKey}`) ||
+          active.runId === undefined
+        )
+          return yield* fail("reconcile invocation");
+        const association = yield* repository
+          .getAssociation(record.threadId)
+          .pipe(Effect.mapError((cause) => fail("read association", cause)));
+        if (
+          association === null ||
+          association.profileName !== record.profileName ||
+          encodeJson(association.origin) !== encodeJson(record.origin)
+        )
+          return yield* fail("validate association");
+        yield* settleAccepted(record, 1);
+      }),
+    );
+  });
   const stop: RoutineService["Service"]["stop"] = Effect.fn("RoutineService.stop")(
     function* (input) {
       const commandId = CommandId.make(input.invocationId);
@@ -1174,7 +1249,7 @@ const make = Effect.gen(function* () {
       );
     },
   );
-  return RoutineService.of({ runExistingText, stop });
+  return RoutineService.of({ runExistingText, reconcileAccepted, stop });
 });
 
 export const layer = Layer.effect(RoutineService, make);

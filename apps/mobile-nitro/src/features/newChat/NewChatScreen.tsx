@@ -15,7 +15,7 @@ import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
 import { truncate } from "@t3tools/shared/String";
 import * as Atom from "effect/reactivity/Atom";
 import { msg, part, select } from "gt-i18n";
-import { useEffect, useEffectEvent, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import { Platform } from "nitro-ui-core";
 import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
 import { Text, View } from "nitro-ui-renderer";
@@ -217,6 +217,16 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
   }, [draft.projectId, fallbackProject, screenFocused, openingScratch]);
 
   const projectId = project?.id;
+  const agentLaunchScope = useRef<{
+    environmentId: typeof environmentId;
+    projectId: typeof projectId;
+  } | null>(null);
+  useLayoutEffect(() => {
+    agentLaunchScope.current = { environmentId, projectId };
+    return () => {
+      agentLaunchScope.current = null;
+    };
+  }, [environmentId, projectId]);
   const draftKey = `${environmentId}:${draft.threadId}`;
   const hasText = useAtomValue(composerDraftsAtom, (drafts) =>
     Boolean(drafts[draftKey]?.text.trim()),
@@ -461,6 +471,16 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
     );
     agentLaunchBusy.current = false;
     setLaunchingAgent(false);
+    const scope = agentLaunchScope.current;
+    if (result._tag === "Success") agentLaunchAttempt.current = null;
+    if (
+      scope?.environmentId !== environmentId ||
+      scope.projectId !== project.id ||
+      !navigation.isFocused() ||
+      appAtomRegistry.get(newChatDraftAtom) !== draft
+    ) {
+      return;
+    }
     if (result._tag === "Failure") {
       const detail =
         errorDisplayMessage(squashAtomCommandFailure(result), mNow) ?? mNow(msg("Try again."));
@@ -470,10 +490,7 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
       );
       return;
     }
-    agentLaunchAttempt.current = null;
     if (
-      !navigation.isFocused() ||
-      appAtomRegistry.get(newChatDraftAtom) !== draft ||
       appAtomRegistry.get(composerDraftsAtom)[draftKey]?.text.trim() ||
       readDraftAttachments(draftKey).length > 0 ||
       draftImportsPending(draftKey)
@@ -641,7 +658,7 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
         <View layout={{ paddingLeft: 7, paddingRight: 7, marginBottom: -2 }}>
           {environmentId !== null ? (
             <AgentCatalog
-              key={`${environmentId}:${project.id}`}
+              key={JSON.stringify([environmentId, project.id])}
               environmentId={environmentId}
               projectId={project.id}
               disabled={
