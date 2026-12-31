@@ -1,3 +1,4 @@
+import { CommandId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { WS_METHODS } from "@t3tools/contracts/rpc";
 import type * as Atom from "effect/reactivity/Atom";
 import { msg } from "gt-i18n";
@@ -30,6 +31,37 @@ export function createAgentsEnvironmentAtoms<R, E>(
       tag: WS_METHODS.routineStop,
     }),
   };
+}
+
+export function createFreshAgentLaunch(makeId: () => string) {
+  let busy = false;
+  let attempt: { key: string; commandId: CommandId; threadId: ThreadId } | null = null;
+  return {
+    get busy() {
+      return busy;
+    },
+    begin(key: string) {
+      if (busy) return null;
+      attempt =
+        attempt?.key === key
+          ? attempt
+          : { key, commandId: CommandId.make(makeId()), threadId: ThreadId.make(makeId()) };
+      busy = true;
+      return attempt;
+    },
+    finish(success: boolean) {
+      busy = false;
+      if (success) attempt = null;
+    },
+  };
+}
+
+export function isFreshAgentLaunchScope(
+  current: { environmentId: string | null; projectId: string | undefined } | null,
+  environmentId: string,
+  projectId: string,
+) {
+  return current?.environmentId === environmentId && current.projectId === projectId;
 }
 
 export function routineKnowledgeWarning(warning: string) {

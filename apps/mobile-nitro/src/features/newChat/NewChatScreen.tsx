@@ -4,12 +4,16 @@ import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import {
   isAtomCommandInterrupted,
   runAtomCommand,
+  settlePromise,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { createWorktreeWhileTyping } from "@t3tools/client-runtime/state/vcs";
 import { AuthFilesystemReadScope } from "@t3tools/contracts/auth";
-import { CommandId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import {
+  createFreshAgentLaunch,
+  isFreshAgentLaunchScope,
+} from "@t3tools/client-runtime/state/codeinfo/agents";
 import type { OrchestrationMessageContext } from "@t3tools/contracts/composerContext";
 import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
 import { truncate } from "@t3tools/shared/String";
@@ -154,12 +158,7 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
   const [submitting, setSubmitting] = useState(false);
   const [openingScratch, setOpeningScratch] = useState(false);
   const [launchingAgent, setLaunchingAgent] = useState(false);
-  const agentLaunchBusy = useRef(false);
-  const agentLaunchAttempt = useRef<{
-    key: string;
-    commandId: CommandId;
-    threadId: ThreadId;
-  } | null>(null);
+  const [agentLaunch] = useState(() => createFreshAgentLaunch(randomUUID));
   // The Duo's keyboard (folded, or unfolded in landscape) leaves no room for the hero, so its pickers move above the draft
   // like apps/mobile. Taller screens keep the hero; the keyboard's height is not known here.
   const [focused, setFocused] = useState(false);
@@ -365,7 +364,7 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
     attachments: ReadonlyArray<DraftAttachment>,
     mentions: OrchestrationMessageContext | undefined,
   ) => {
-    if (submitting || agentLaunchBusy.current) return m(msg("Starting the thread…"));
+    if (submitting || agentLaunch.busy) return m(msg("Starting the thread…"));
     if (cloning) return m(msg("Wait for the project clone to finish."));
     const ready = environmentId !== null && readEnvironmentReady(environmentId);
     if (ready && branchesResult._tag === "Initial" && project !== null && !isScratchDraft)
@@ -410,7 +409,7 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
 
   const startAgent = async (profileName: string) => {
     if (
-      agentLaunchBusy.current ||
+      agentLaunch.busy ||
       submitting ||
       cloning ||
       !environmentReady ||
@@ -448,34 +447,31 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
           : { type: "root" as const },
     };
     const key = JSON.stringify([environmentId, draft.threadId, input]);
-    const attempt =
-      agentLaunchAttempt.current?.key === key
-        ? agentLaunchAttempt.current
-        : { key, commandId: CommandId.make(randomUUID()), threadId: ThreadId.make(randomUUID()) };
-    agentLaunchAttempt.current = attempt;
-    agentLaunchBusy.current = true;
+    const attempt = agentLaunch.begin(key);
+    if (attempt === null) return;
     setLaunchingAgent(true);
-    const result = await runAtomCommand(
-      appAtomRegistry,
-      agentsEnvironment.agentLaunch,
-      {
-        environmentId,
-        input: {
-          ...input,
-          commandId: attempt.commandId,
-          threadId: attempt.threadId,
-          reuseExistingThread: false,
+    const settled = await settlePromise(() =>
+      runAtomCommand(
+        appAtomRegistry,
+        agentsEnvironment.agentLaunch,
+        {
+          environmentId,
+          input: {
+            ...input,
+            commandId: attempt.commandId,
+            threadId: attempt.threadId,
+            reuseExistingThread: false,
+          },
         },
-      },
-      { reportFailure: false },
+        { reportFailure: false },
+      ),
     );
-    agentLaunchBusy.current = false;
+    const result = settled._tag === "Failure" ? settled : settled.value;
+    agentLaunch.finish(result._tag === "Success");
     setLaunchingAgent(false);
     const scope = agentLaunchScope.current;
-    if (result._tag === "Success") agentLaunchAttempt.current = null;
     if (
-      scope?.environmentId !== environmentId ||
-      scope.projectId !== project.id ||
+      !isFreshAgentLaunchScope(scope, environmentId, project.id) ||
       !navigation.isFocused() ||
       appAtomRegistry.get(newChatDraftAtom) !== draft
     ) {

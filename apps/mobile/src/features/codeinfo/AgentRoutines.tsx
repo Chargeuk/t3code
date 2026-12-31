@@ -8,7 +8,7 @@ import {
   type ThreadId,
 } from "@t3tools/contracts/baseSchemas";
 import type {
-  AgentCatalog,
+  AgentCatalog as AgentCatalogData,
   RoutineInvocationId,
   RoutineStatus,
   RoutineItemStatus,
@@ -27,9 +27,87 @@ import { formatEnvironmentQueryError, useEnvironmentQuery } from "../../state/qu
 import { useAtomCommand } from "../../state/use-atom-command";
 
 type Selection = {
-  readonly agent: AgentCatalog["agents"][number];
-  readonly routine?: AgentCatalog["agents"][number]["routines"][number];
+  readonly agent: AgentCatalogData["agents"][number];
+  readonly routine?: AgentCatalogData["agents"][number]["routines"][number];
 };
+
+export function AgentCatalog(props: {
+  readonly environmentId: EnvironmentId;
+  readonly projectId: ProjectId;
+  readonly disabled: boolean;
+  readonly busy: boolean;
+  readonly onStart: (profileName: string) => void;
+}) {
+  const gt = useGT();
+  const [open, setOpen] = useState(false);
+  const [selection, setSelection] = useState<string | null>(null);
+  const canLaunch = useAtomValue(agentsEnvironment.agentLaunch.permissionAtom(props.environmentId));
+  const catalog = useEnvironmentQuery(
+    agentsEnvironment.agentCatalog({
+      environmentId: props.environmentId,
+      input: { projectId: props.projectId },
+    }),
+  );
+  return (
+    <View>
+      <Button
+        label={open ? gt`Hide Agents` : gt`Browse Agents and Routines`}
+        size="compact"
+        tone="text"
+        onPress={() => setOpen(!open)}
+      />
+      {open ? (
+        <ScrollView style={{ maxHeight: 200 }} keyboardShouldPersistTaps="handled">
+          {catalog.error ? <Text>{catalog.error}</Text> : null}
+          {catalog.data === null && !catalog.error ? <Text>{gt`Loading Agents…`}</Text> : null}
+          {catalog.data?.agents.length === 0 ? <Text>{gt`No Agents available.`}</Text> : null}
+          {catalog.data?.agents.map((agent) => (
+            <View key={agent.name} className="gap-1 p-2">
+              <Text className="font-t3-semibold">{agent.name}</Text>
+              {agent.description ? <Text>{agent.description}</Text> : null}
+              {agent.disabledReason ? <Text>{agent.disabledReason}</Text> : null}
+              <Button
+                label={gt`Select Agent`}
+                size="compact"
+                disabled={
+                  props.disabled ||
+                  props.busy ||
+                  !canLaunch ||
+                  !catalog.isSuccess ||
+                  !!catalog.error ||
+                  !!agent.disabledReason
+                }
+                onPress={() => setSelection(agent.name)}
+              />
+              {selection === agent.name ? (
+                <Button
+                  label={props.busy ? gt`Starting…` : gt`Start`}
+                  size="compact"
+                  disabled={
+                    props.disabled ||
+                    props.busy ||
+                    !canLaunch ||
+                    !catalog.isSuccess ||
+                    !!catalog.error ||
+                    !!agent.disabledReason
+                  }
+                  onPress={() => props.onStart(agent.name)}
+                />
+              ) : null}
+              {agent.routines.map((routine) => (
+                <View key={routine.name} className="ps-3">
+                  <Text>{routine.name}</Text>
+                  {routine.description ? <Text>{routine.description}</Text> : null}
+                  {routine.disabledReason ? <Text>{routine.disabledReason}</Text> : null}
+                </View>
+              ))}
+            </View>
+          ))}
+        </ScrollView>
+      ) : null}
+    </View>
+  );
+}
 
 export function AgentRoutines(props: {
   readonly environmentId: EnvironmentId;
@@ -70,7 +148,7 @@ export function AgentRoutinesPanel({
   const [message, setMessage] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const commandId = useRef<CommandId | null>(null);
+  const attempt = useRef<{ key: string; commandId: CommandId } | null>(null);
   const catalog = useEnvironmentQuery(
     agentsEnvironment.agentCatalog({ environmentId, input: { projectId } }),
   );
@@ -106,30 +184,34 @@ export function AgentRoutinesPanel({
       setError(gt`Enter a valid starting step.`);
       return;
     }
+    const input = {
+      projectId,
+      threadId,
+      profileName: selection.agent.name,
+      ...(selection.routine
+        ? { commandName: selection.routine.name, startStep: PositiveInt.make(number) }
+        : message.trim()
+          ? { initialMessage: { text: message, attachments: [] } }
+          : {}),
+    };
+    const key = JSON.stringify([environmentId, input]);
+    if (attempt.current?.key !== key) {
+      attempt.current = { key, commandId: CommandId.make(uuidv4()) };
+    }
     setBusy(true);
     setError(null);
-    commandId.current ??= CommandId.make(uuidv4());
     const result = await launch({
       environmentId,
-      input: {
-        projectId,
-        threadId,
-        commandId: commandId.current,
-        profileName: selection.agent.name,
-        ...(selection.routine
-          ? { commandName: selection.routine.name, startStep: PositiveInt.make(number) }
-          : {}),
-        ...(message.trim() ? { initialMessage: { text: message, attachments: [] } } : {}),
-      },
+      input: { ...input, commandId: attempt.current.commandId },
     });
     setBusy(false);
     if (AsyncResult.isFailure(result)) {
       const detail = formatEnvironmentQueryError(result.cause, m);
       setError(gt`Could not start the Agent or Routine: ${{ detail }}`);
     } else {
-      commandId.current = null;
+      attempt.current = null;
       setSelection(null);
-      setMessage("");
+      if (!selection.routine) setMessage("");
     }
   };
   const stopRoutine = async (invocationId: RoutineInvocationId) => {
@@ -181,7 +263,6 @@ export function AgentRoutinesPanel({
                 label={gt`Select Agent`}
                 disabled={busy || !canLaunch || !!agent.disabledReason}
                 onPress={() => {
-                  commandId.current = null;
                   setSelection({ agent });
                   setError(null);
                 }}
@@ -197,7 +278,6 @@ export function AgentRoutinesPanel({
                       busy || !canLaunch || !!agent.disabledReason || !!routine.disabledReason
                     }
                     onPress={() => {
-                      commandId.current = null;
                       setSelection({ agent, routine });
                       setStep("1");
                       setError(null);
@@ -224,27 +304,27 @@ export function AgentRoutinesPanel({
                     editable={!busy}
                     value={step}
                     onChangeText={(value) => {
-                      commandId.current = null;
                       setStep(value);
                     }}
                     className="rounded-lg bg-screen p-2"
                   />
                 </>
               ) : null}
-              <Text>
-                <T>Message (optional)</T>
-              </Text>
-              <TextInput
-                accessibilityLabel={gt`Message (optional)`}
-                multiline
-                editable={!busy}
-                value={message}
-                onChangeText={(value) => {
-                  commandId.current = null;
-                  setMessage(value);
-                }}
-                className="rounded-lg bg-screen p-2"
-              />
+              {!selection.routine ? (
+                <>
+                  <Text>
+                    <T>Message (optional)</T>
+                  </Text>
+                  <TextInput
+                    accessibilityLabel={gt`Message (optional)`}
+                    multiline
+                    editable={!busy}
+                    value={message}
+                    onChangeText={setMessage}
+                    className="rounded-lg bg-screen p-2"
+                  />
+                </>
+              ) : null}
               <Button
                 label={gt`Start`}
                 loading={busy}

@@ -11,7 +11,7 @@ import {
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type { RoutineProgress } from "@t3tools/contracts/codeinfo/agents";
 import { T, useGT, useMessages } from "gt-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import { randomUUID } from "../../lib/utils";
 import { agentsEnvironment } from "../../state/codeinfo/agents";
@@ -26,6 +26,8 @@ export function AgentRoutines(props: {
   readonly projectId: ProjectId;
   readonly threadId: ThreadId | null;
   readonly routeThreadId: ThreadId;
+  readonly routeThreadKey: string;
+  readonly currentRouteThreadKeyRef: { readonly current: string | null };
   readonly modelSelection: ModelSelection | null;
   readonly onOpenThread: (threadId: ThreadId, environmentId: EnvironmentId) => void;
 }) {
@@ -38,6 +40,14 @@ export function AgentRoutines(props: {
   const busyRef = useRef(false);
   const launchAttempt = useRef<{ key: string; commandId: CommandId } | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const mounted = useRef(false);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Ignore asynchronous results after this panel's scope unmounts.
+  useLayoutEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Listen for palette requests targeting this chat.
   useEffect(() => {
     const onOpen = (event: Event) => {
@@ -113,7 +123,12 @@ export function AgentRoutines(props: {
   const validStep = Number.isSafeInteger(step) && step > 0;
 
   async function launchAgent(profileName: string, commandName?: string) {
-    if (busyRef.current || !canLaunch || (commandName !== undefined && !validStep)) return;
+    if (
+      busyRef.current ||
+      !canLaunch ||
+      (commandName !== undefined && (!validStep || props.threadId === null))
+    )
+      return;
     busyRef.current = true;
     setBusy(true);
     setError(null);
@@ -121,8 +136,12 @@ export function AgentRoutines(props: {
       projectId: props.projectId,
       profileName,
       ...(props.modelSelection === null ? {} : { modelSelection: props.modelSelection }),
-      ...(commandName === undefined ? {} : { commandName, startStep: step }),
-      ...(message.trim() ? { initialMessage: { text: message, attachments: [] } } : {}),
+      ...(commandName !== undefined && props.threadId !== null
+        ? { commandName, startStep: step, threadId: props.threadId }
+        : {}),
+      ...(commandName === undefined && message.trim()
+        ? { initialMessage: { text: message, attachments: [] } }
+        : {}),
     };
     const key = JSON.stringify([props.environmentId, props.routeThreadId, input]);
     const attempt =
@@ -134,8 +153,10 @@ export function AgentRoutines(props: {
       environmentId: props.environmentId,
       input: { ...input, commandId: attempt.commandId },
     });
+    if (!mounted.current) return;
     busyRef.current = false;
     setBusy(false);
+    if (props.currentRouteThreadKeyRef.current !== props.routeThreadKey) return;
     if (result._tag === "Success") {
       launchAttempt.current = null;
       props.onOpenThread(result.value.threadId, props.environmentId);
@@ -163,8 +184,10 @@ export function AgentRoutines(props: {
         invocationId: invocation.invocationId,
       },
     });
+    if (!mounted.current) return;
     busyRef.current = false;
     setBusy(false);
+    if (props.currentRouteThreadKeyRef.current !== props.routeThreadKey) return;
     if (result._tag !== "Success") {
       setError(
         thrownErrorMessage(squashAtomCommandFailure(result), messages) ??
@@ -201,7 +224,7 @@ export function AgentRoutines(props: {
             </p>
           ) : null}
           <label className="block">
-            <T>Initial message (optional)</T>
+            <T>Launch Agent</T> · <T>Initial message (optional)</T>
             <Textarea value={message} onChange={(event) => setMessage(event.currentTarget.value)} />
           </label>
           <label className="block">
@@ -249,6 +272,7 @@ export function AgentRoutines(props: {
                         busy ||
                         !canLaunch ||
                         !validStep ||
+                        props.threadId === null ||
                         !!agent.disabledReason ||
                         !!routine.disabledReason
                       }

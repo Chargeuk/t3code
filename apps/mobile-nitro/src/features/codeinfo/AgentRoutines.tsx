@@ -1,16 +1,29 @@
 import { useAtomValue } from "@effect/atom-react";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
-import { routineKnowledgeWarning } from "@t3tools/client-runtime/state/codeinfo/agents";
-import { runAtomCommand, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
-import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import {
+  createFreshAgentLaunch,
+  routineKnowledgeWarning,
+} from "@t3tools/client-runtime/state/codeinfo/agents";
+import {
+  runAtomCommand,
+  settlePromise,
+  squashAtomCommandFailure,
+} from "@t3tools/client-runtime/state/runtime";
+import {
+  PositiveInt,
+  type EnvironmentId,
+  type ProjectId,
+  type ThreadId,
+} from "@t3tools/contracts/baseSchemas";
 import type { RoutineItemStatus, RoutineStatus } from "@t3tools/contracts/codeinfo/agents";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { msg } from "gt-i18n";
-import { useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { useRoute } from "nitro-ui-navigation";
-import { ScrollView, ScrollViewContent, Text, View } from "nitro-ui-renderer";
+import { ScrollView, ScrollViewContent, Text, TextInput, View } from "nitro-ui-renderer";
 
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
+import { randomUUID } from "../../platform/native.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { agentsEnvironment } from "../../state/codeinfo/agents.ts";
 import { environmentPresentations } from "../../state/environments.ts";
@@ -107,7 +120,14 @@ export function AgentRoutinesScreen() {
       <ScrollPage paddingHorizontal={20} paddingTop={8} paddingBottom={24}>
         {available ? (
           <>
-            <CatalogContents {...params} disabled busy={false} onStart={() => {}} readOnly />
+            <CatalogContents
+              key={JSON.stringify([params.environmentId, params.projectId, params.threadId])}
+              {...params}
+              disabled={false}
+              busy={false}
+              onStart={() => {}}
+              readOnly
+            />
             <RoutineHistory {...params} validateScope />
           </>
         ) : (
@@ -125,6 +145,7 @@ function CatalogContents({
   busy,
   onStart,
   readOnly,
+  threadId,
 }: {
   readonly environmentId: EnvironmentId;
   readonly projectId: ProjectId;
@@ -132,15 +153,85 @@ function CatalogContents({
   readonly busy: boolean;
   readonly onStart: (profileName: string) => void;
   readonly readOnly?: boolean;
+  readonly threadId?: ThreadId;
 }) {
   const m = useMessages();
   const theme = useTheme();
   const [selection, setSelection] = useState<string | null>(null);
+  const [routineSelection, setRoutineSelection] = useState<{
+    agent: string;
+    routine: string;
+  } | null>(null);
+  const [step, setStep] = useState("1");
+  const [launching, setLaunching] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [launchAttempt] = useState(() => createFreshAgentLaunch(randomUUID));
+  const mounted = useRef(false);
+  useLayoutEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
   const canLaunch = useAtomValue(agentsEnvironment.agentLaunch.permissionAtom(environmentId));
   const result = useAtomValue(
     agentsEnvironment.agentCatalog({ environmentId, input: { projectId } }),
   );
   const catalog = AsyncResult.getOrElse(result, () => null);
+  const startRoutine = async (profileName: string, commandName: string) => {
+    if (
+      threadId === undefined ||
+      launchAttempt.busy ||
+      !appAtomRegistry.get(agentsEnvironment.agentLaunch.permissionAtom(environmentId))
+    )
+      return;
+    const shell = appAtomRegistry.get(
+      environmentThreadShells.threadShellAtom({ environmentId, threadId }),
+    );
+    if (shell === null || shell.projectId !== projectId || shell.deletedAt !== null) return;
+    const number = Number(step);
+    if (!/^[1-9]\d*$/.test(step) || !Number.isSafeInteger(number)) {
+      setError(m(msg("Enter a valid starting step.")));
+      return;
+    }
+    const input = {
+      projectId,
+      threadId,
+      profileName,
+      commandName,
+      startStep: PositiveInt.make(number),
+    };
+    const attempt = launchAttempt.begin(JSON.stringify([environmentId, input]));
+    if (attempt === null) return;
+    setLaunching(true);
+    setError(null);
+    const settled = await settlePromise(() =>
+      runAtomCommand(
+        appAtomRegistry,
+        agentsEnvironment.agentLaunch,
+        { environmentId, input: { ...input, commandId: attempt.commandId } },
+        { reportFailure: false },
+      ),
+    );
+    const outcome = settled._tag === "Failure" ? settled : settled.value;
+    launchAttempt.finish(outcome._tag === "Success");
+    const currentShell = appAtomRegistry.get(
+      environmentThreadShells.threadShellAtom({ environmentId, threadId }),
+    );
+    if (
+      !mounted.current ||
+      currentShell === null ||
+      currentShell.projectId !== projectId ||
+      currentShell.deletedAt !== null
+    )
+      return;
+    setLaunching(false);
+    if (outcome._tag === "Failure") {
+      const detail =
+        errorDisplayMessage(squashAtomCommandFailure(outcome), mNow) ?? mNow(msg("Try again."));
+      setError(mNow(msg`Could not start the Agent or Routine: ${{ detail }}`));
+    } else setRoutineSelection(null);
+  };
   return (
     <ScrollView contentInsetAdjustmentBehavior="never" layout={{ height: 200 }}>
       <ScrollViewContent layout={{ gap: 6, paddingLeft: 12, paddingRight: 12, paddingBottom: 8 }}>
@@ -183,16 +274,70 @@ function CatalogContents({
                 {routine.disabledReason ? (
                   <Text color={theme.danger}>{routine.disabledReason}</Text>
                 ) : null}
+                {readOnly && threadId !== undefined ? (
+                  <Button
+                    compact
+                    label={m(msg("Select Routine"))}
+                    disabled={
+                      launching ||
+                      !canLaunch ||
+                      result._tag === "Failure" ||
+                      !!agent.disabledReason ||
+                      !!routine.disabledReason
+                    }
+                    onPress={() => {
+                      if (
+                        routineSelection?.agent !== agent.name ||
+                        routineSelection.routine !== routine.name
+                      ) {
+                        setRoutineSelection({ agent: agent.name, routine: routine.name });
+                        setStep("1");
+                      }
+                      setError(null);
+                    }}
+                  />
+                ) : null}
+                {routineSelection?.agent === agent.name &&
+                routineSelection.routine === routine.name ? (
+                  <View layout={{ gap: 4 }}>
+                    <Text color={theme.secondary}>{m(msg("Starting step"))}</Text>
+                    <TextInput
+                      key={JSON.stringify([agent.name, routine.name])}
+                      defaultValue="1"
+                      onTextChanged={(change) => setStep(change.text)}
+                      onBeforeTextChange={(edit) => (launching ? edit.text : edit.proposedText)}
+                      layout={{ minHeight: 40 }}
+                    />
+                    <Button
+                      compact
+                      label={launching ? m(msg("Starting…")) : m(msg("Start"))}
+                      disabled={
+                        launching ||
+                        !canLaunch ||
+                        result._tag === "Failure" ||
+                        !!agent.disabledReason ||
+                        !!routine.disabledReason
+                      }
+                      onPress={() => void startRoutine(agent.name, routine.name)}
+                    />
+                  </View>
+                ) : null}
               </View>
             ))}
           </View>
         ))}
+        {error ? <Text color={theme.danger}>{error}</Text> : null}
       </ScrollViewContent>
     </ScrollView>
   );
 }
 
-function RoutineHistory({ environmentId, projectId, threadId, validateScope }: Props & {
+function RoutineHistory({
+  environmentId,
+  projectId,
+  threadId,
+  validateScope,
+}: Props & {
   readonly validateScope?: boolean;
 }) {
   const m = useMessages();

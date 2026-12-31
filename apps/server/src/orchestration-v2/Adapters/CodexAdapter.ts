@@ -2183,6 +2183,9 @@ function codexUserMcpServers(
 const decodeCodexResumeMetadata = Schema.decodeUnknownEffect(
   Schema.Struct({ thread: Schema.Struct({ id: Schema.String, updatedAt: Schema.Number }) }),
 );
+const decodeCodexResumeThreadId = Schema.decodeUnknownEffect(
+  Schema.Struct({ thread: Schema.Struct({ id: Schema.String }) }),
+);
 
 const CodexChildSelection = Schema.Struct({
   thread: Schema.Struct({ id: Schema.String }),
@@ -9597,6 +9600,15 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                   startedLoad.ended = true;
                 }
               }),
+            ),
+            Effect.tap((response) =>
+              decodeCodexResumeThreadId(response).pipe(
+                Effect.flatMap(({ thread }) =>
+                  thread.id === threadId
+                    ? Effect.void
+                    : Effect.fail(toProtocolError("Codex resumed a different native thread.")),
+                ),
+              ),
             ),
             Effect.tap(() =>
               Effect.sync(() => {

@@ -90,7 +90,10 @@ export class AgentRoutineRepository extends Context.Service<
     ) => Effect.Effect<void, AgentRoutineRepositoryError>;
     readonly createOrGet: (
       record: RoutineRecord,
-    ) => Effect.Effect<{ readonly record: RoutineRecord }, AgentRoutineRepositoryError>;
+    ) => Effect.Effect<
+      { readonly record: RoutineRecord; readonly created: boolean },
+      AgentRoutineRepositoryError
+    >;
     readonly get: (
       invocationId: Agents.RoutineInvocationId,
     ) => Effect.Effect<RoutineRecord | null, AgentRoutineRepositoryError>;
@@ -202,7 +205,7 @@ const make = Effect.gen(function* () {
           operation: "createOrGet",
           cause: "Conflicting invocation intent",
         });
-      return { record: stored };
+      return { record: stored, created: rows.length > 0 };
     },
     (effect) => wrap("createOrGet", effect).pipe(Effect.uninterruptible),
   );

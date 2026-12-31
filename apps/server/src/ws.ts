@@ -4754,8 +4754,20 @@ const layerWsRpc = (
             ) {
               return Effect.fail(rpcAuthorizationError(AuthProvidersManageScope));
             }
-            if (input.commandName !== undefined || input.startStep !== undefined) {
-              return Effect.fail(new AgentRpcError({ code: "unavailable" }));
+            if (input.commandName === undefined && input.startStep !== undefined) {
+              return Effect.fail(new AgentRpcError({ code: "invalid_input" }));
+            }
+            if (
+              input.commandName !== undefined &&
+              (input.threadId === undefined ||
+                input.reuseExistingThread === false ||
+                input.initialMessage !== undefined ||
+                input.title !== undefined ||
+                input.runtimeMode !== undefined ||
+                input.interactionMode !== undefined ||
+                input.workspaceStrategy !== undefined)
+            ) {
+              return Effect.fail(new AgentRpcError({ code: "invalid_input" }));
             }
             if (input.reuseExistingThread === true && input.threadId === undefined) {
               return Effect.fail(new AgentRpcError({ code: "invalid_input" }));
@@ -4763,6 +4775,9 @@ const layerWsRpc = (
             return startup
               .enqueueCommand(
                 Effect.gen(function* () {
+                  if (input.commandName !== undefined) {
+                    return yield* routineService.admitExistingText(input);
+                  }
                   if (input.threadId === undefined || input.reuseExistingThread === false) {
                     const workspaceStrategy = yield* threadLaunch.resolveClientWorkspaceStrategy({
                       projectId: input.projectId,

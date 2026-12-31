@@ -4288,11 +4288,13 @@ export default function ChatView(props: ChatViewProps) {
 
         {!embedded && activeProject ? (
           <AgentRoutines
-            key={`${activeThread.environmentId}:${activeProject.id}:${isServerThread ? activeThread.id : "draft"}`}
+            key={`${activeThread.environmentId}:${activeProject.id}:${isServerThread ? "server" : "draft"}:${activeThread.id}`}
             environmentId={activeThread.environmentId}
             projectId={activeProject.id}
             threadId={isServerThread ? activeThread.id : null}
             routeThreadId={activeThread.id}
+            routeThreadKey={routeThreadKey}
+            currentRouteThreadKeyRef={currentRouteThreadKeyRef}
             modelSelection={composerModelSelectionExplicit ? composerSelectedModelSelection : null}
             onOpenThread={onOpenRelatedThreadStable}
           />

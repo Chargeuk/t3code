@@ -1,3 +1,10 @@
+import {
+  createFreshAgentLaunch,
+  isFreshAgentLaunchScope,
+} from "@t3tools/client-runtime/state/codeinfo/agents";
+import { AgentCatalog } from "../codeinfo/AgentRoutines";
+import { agentsEnvironment } from "../../state/codeinfo/agents";
+import { uuidv4 } from "../../lib/uuid";
 import { createWorktreeWhileTyping } from "@t3tools/client-runtime/state/vcs";
 import { T, useGT, useMessages, Var } from "gt-react-native";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
@@ -36,7 +43,7 @@ import {
   usePreventRemove,
   useRoute,
 } from "@react-navigation/native";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Platform, Pressable, View } from "react-native";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
 import { KeyboardController, KeyboardStickyView } from "react-native-keyboard-controller";
@@ -60,6 +67,8 @@ import { threadContextsOutsideEnvironment } from "@t3tools/shared/composerContex
 import { makeTurnCommandMetadata } from "../../lib/commandMetadata";
 
 import {
+  composerDraftsAtom,
+  composerDraftsLoadedAtom,
   clearComposerDraftContent,
   flushComposerDrafts,
   getComposerDraftSnapshot,
@@ -103,7 +112,7 @@ import {
   useIncomingShare,
 } from "../sharing/IncomingShareProvider";
 import { idleShareFlagAtom, idleShareImportPhaseAtom } from "./incomingShareImport";
-import { newTaskFlowKey } from "./new-task-flow-state";
+import { INACTIVE_FLOW_KEY, newTaskFlowKey, readNewTaskFlowState } from "./new-task-flow-state";
 import { EnvironmentMachineSymbol } from "../../components/EnvironmentMachineSymbol";
 import { ConnectionStatusDot } from "../connection/ConnectionStatusDot";
 import { appAtomRegistry } from "../../state/atom-registry";
@@ -201,6 +210,8 @@ export function NewTaskDraftScreen(props: {
 }) {
   const gt = useGT();
   const m = useMessages();
+  const [agentLaunch] = useState(() => createFreshAgentLaunch(uuidv4));
+  const [launchingAgent, setLaunchingAgent] = useState(false);
   const [creationMetadata] = useState(makeTurnCommandMetadata);
   const projects = useProjects();
   const flow = useNewTaskFlow();
@@ -211,6 +222,25 @@ export function NewTaskDraftScreen(props: {
   const flowKey = newTaskFlowKey(currentRoute);
   const { getShare, isLoading: isIncomingShareInboxLoading } = useIncomingShare();
   const { projectScopes, selectedProject, selectedProjectKey, setProject } = flow;
+  const draft = useComposerDraft(flow.draftKey);
+  const draftsLoaded = useAtomValue(composerDraftsLoadedAtom);
+  const launchScope = useRef<{ environmentId: string; projectId: string; draftKey: string } | null>(
+    null,
+  );
+  useLayoutEffect(() => {
+    launchScope.current =
+      selectedProject && flow.draftKey
+        ? {
+            environmentId: selectedProject.environmentId,
+            projectId: selectedProject.id,
+            draftKey: flow.draftKey,
+          }
+        : null;
+    return () => {
+      launchScope.current = null;
+    };
+  }, [selectedProject?.environmentId, selectedProject?.id, flow.draftKey]);
+  const launchAgent = useAtomCommand(agentsEnvironment.agentLaunch, { reportFailure: false });
   // selectedProject falls back to the environment's first project; remember only a chosen one.
   const hasExplicitProject =
     selectedProject !== null &&
@@ -676,6 +706,7 @@ export function NewTaskDraftScreen(props: {
     if (
       !selectedProject ||
       !draftKey ||
+      agentLaunch.busy ||
       cloneBlocksStart ||
       !isIncomingShareReady ||
       isImportingShare ||
@@ -1076,8 +1107,131 @@ export function NewTaskDraftScreen(props: {
     </View>
   );
 
+  const agentDisabled =
+    !draftsLoaded ||
+    !flow.draftKey ||
+    !environmentConnected ||
+    cloneBlocksStart ||
+    !isIncomingShareReady ||
+    isImportingShare ||
+    isComposerInteractionLocked ||
+    !!draft.text.trim() ||
+    draft.attachments.length > 0 ||
+    !!draft.group ||
+    !!flow.pullRequestReference ||
+    (!flow.isScratchDraft && !flow.isGitRepoKnown);
+  const startAgent = async (profileName: string) => {
+    const draftKey = flow.draftKey;
+    if (
+      agentLaunch.busy ||
+      agentDisabled ||
+      !draftKey ||
+      !navigation.isFocused() ||
+      readNewTaskFlowState(flowKey ?? INACTIVE_FLOW_KEY).submitting ||
+      flow.getSelectedProjectKey() !== selectedProjectKey ||
+      !appAtomRegistry.get(
+        agentsEnvironment.agentLaunch.permissionAtom(selectedProject.environmentId),
+      )
+    )
+      return;
+    const originalDraft = appAtomRegistry.get(composerDraftsAtom)[draftKey];
+    const current = getComposerDraftSnapshot(draftKey);
+    if (
+      current.text.trim() ||
+      current.attachments.length ||
+      current.group ||
+      appAtomRegistry.get(composerContextImportsAtom)[draftKey]
+    )
+      return;
+    const workspace = flow.resolveWorkspaceSelection(current.workspaceSelection);
+    const repositories = flow.worktreeRepositorySelection.strategyRepositories;
+    const workspaceStrategy =
+      workspace.mode === "worktree"
+        ? {
+            type: "worktree" as const,
+            baseRef: workspace.branch ?? "HEAD",
+            ...(flow.startFromOrigin ? { startFromOrigin: true } : {}),
+            ...(repositories === undefined ? {} : { repositories }),
+          }
+        : workspace.worktreePath
+          ? {
+              type: "existing_worktree" as const,
+              worktreePath: workspace.worktreePath,
+              ...(workspace.branch ? { branch: workspace.branch } : {}),
+            }
+          : { type: "root" as const, ...(workspace.branch ? { branch: workspace.branch } : {}) };
+    const input = {
+      projectId: selectedProject.id,
+      profileName,
+      workspaceStrategy,
+      ...(current.modelSelection === undefined ? {} : { modelSelection: current.modelSelection }),
+      ...(current.runtimeMode === undefined ? {} : { runtimeMode: current.runtimeMode }),
+    };
+    const attempt = agentLaunch.begin(
+      JSON.stringify([selectedProject.environmentId, draftKey, input]),
+    );
+    if (!attempt) return;
+    setLaunchingAgent(true);
+    const settled = await settlePromise(() =>
+      launchAgent({
+        environmentId: selectedProject.environmentId,
+        input: {
+          ...input,
+          commandId: attempt.commandId,
+          threadId: attempt.threadId,
+          reuseExistingThread: false,
+        },
+      }),
+    );
+    const result = AsyncResult.isFailure(settled) ? settled : settled.value;
+    agentLaunch.finish(!AsyncResult.isFailure(result));
+    setLaunchingAgent(false);
+    const scope = launchScope.current;
+    if (
+      !isFreshAgentLaunchScope(scope, selectedProject.environmentId, selectedProject.id) ||
+      scope?.draftKey !== draftKey ||
+      !navigation.isFocused() ||
+      flow.getSelectedProjectKey() !== selectedProjectKey ||
+      appAtomRegistry.get(composerDraftsAtom)[draftKey] !== originalDraft
+    )
+      return;
+    if (AsyncResult.isFailure(result)) {
+      const detail = errorDisplayMessage(squashAtomCommandFailure(result), m) ?? gt`Try again.`;
+      Dialog.alert(
+        gt`Could not start thread`,
+        gt`Could not start the Agent or Routine: ${{ detail }}`,
+      );
+      return;
+    }
+    const latest = getComposerDraftSnapshot(draftKey);
+    if (
+      appAtomRegistry.get(composerDraftsAtom)[draftKey] !== originalDraft ||
+      latest.text.trim() ||
+      latest.attachments.length ||
+      appAtomRegistry.get(composerContextImportsAtom)[draftKey] ||
+      (flowKey !== undefined && appAtomRegistry.get(incomingShareImports.inFlightAtom(flowKey)))
+    )
+      return;
+    promptInputRef.current?.blur();
+    void KeyboardController.dismiss({ animated: true });
+    navigation.dispatch(
+      StackActions.push("Thread", {
+        environmentId: selectedProject.environmentId,
+        threadId: result.value.threadId,
+      }),
+    );
+  };
+
   const draftControls = (viewportHeight: number) => (
     <View className="pb-1">
+      <AgentCatalog
+        key={JSON.stringify([selectedProject.environmentId, selectedProject.id])}
+        environmentId={selectedProject.environmentId}
+        projectId={selectedProject.id}
+        disabled={agentDisabled}
+        busy={launchingAgent}
+        onStart={(name) => void startAgent(name)}
+      />
       {projectClone && projectClone.phase !== "done" && selectedProject ? (
         <View className="px-1 pb-2">
           <ProjectCloneBanner
@@ -1112,6 +1266,14 @@ export function NewTaskDraftScreen(props: {
       <ThreadScreenFallback header={<AppBar title={gt`New thread`} onBack={goBack} />}>
         <KeyboardStickyView pointerEvents="box-none" style={{ flex: 1 }}>
           <View pointerEvents="box-none" className="flex-1 justify-end gap-3 p-4">
+            <AgentCatalog
+              key={JSON.stringify([selectedProject.environmentId, selectedProject.id])}
+              environmentId={selectedProject.environmentId}
+              projectId={selectedProject.id}
+              disabled={agentDisabled}
+              busy={launchingAgent}
+              onStart={(name) => void startAgent(name)}
+            />
             {environmentControl}
             <Text className="text-foreground-muted">
               {environmentConnected && selectedEnvironmentServerConfig ? (

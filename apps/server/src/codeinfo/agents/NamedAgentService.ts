@@ -64,7 +64,7 @@ export class NamedAgentService extends Context.Service<
       readonly threadId?: ThreadId;
     }) => Effect.Effect<Resolution, NamedAgentError>;
     readonly launch: (
-      input: Agents.AgentLaunchInput & { readonly reuseExistingThread?: boolean },
+      input: Agents.AgentLaunchInput,
       options?: NamedAgentLaunchOptions,
     ) => Effect.Effect<Agents.AgentLaunchResult, NamedAgentError>;
   }
