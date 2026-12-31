@@ -14,6 +14,7 @@ import {
 import {
   authScopeResponse,
   AuthAccessStreamError,
+  AuthFilesystemReadScope,
   AuthOrchestrationOperateScope,
   AuthTerminalOperateScope,
   AuthProvidersManageScope,
@@ -3470,6 +3471,7 @@ const layerWsRpc = (
     Layer.effectContext(
       Effect.gen(function* () {
         const currentSessionId = currentSession.sessionId;
+        const sessions = yield* SessionStore.SessionStore;
         const sql = yield* SqlClient.SqlClient;
         const threadManagement = yield* ThreadManagementService.ThreadManagementService;
         const intakeContext = yield* Effect.context<
@@ -4776,7 +4778,23 @@ const layerWsRpc = (
               .enqueueCommand(
                 Effect.gen(function* () {
                   if (input.commandName !== undefined) {
-                    return yield* routineService.admitExistingText(input);
+                    return yield* routineService.admitExistingText(
+                      input,
+                      currentSession.scopes.includes(AuthOrchestrationOperateScope) &&
+                        currentSession.scopes.includes(AuthFilesystemReadScope)
+                        ? {
+                            verifyKnowledgeCaller: sessions.verifyActive(currentSessionId).pipe(
+                              Effect.mapError(
+                                (cause) =>
+                                  new RoutineService.RoutineExecutionError({
+                                    operation: "authorize Knowledge admission",
+                                    cause,
+                                  }),
+                              ),
+                            ),
+                          }
+                        : undefined,
+                    );
                   }
                   if (input.threadId === undefined || input.reuseExistingThread === false) {
                     const workspaceStrategy = yield* threadLaunch.resolveClientWorkspaceStrategy({

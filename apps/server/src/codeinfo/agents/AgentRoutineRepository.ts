@@ -160,9 +160,27 @@ const make = Effect.gen(function* () {
   const get = Effect.fn("AgentRoutineRepository.get")(
     function* (id: Agents.RoutineInvocationId) {
       const rows = yield* sql<{
+        invocation_id: string;
+        intent_key: string;
+        immutable_json: string;
+        project_id: string;
         record_json: string;
-      }>`SELECT record_json FROM routine_invocations WHERE invocation_id = ${id}`;
-      return rows[0] ? yield* decodeRecord(rows[0].record_json) : null;
+      }>`SELECT invocation_id, intent_key, immutable_json, project_id, record_json FROM routine_invocations WHERE invocation_id = ${id}`;
+      const row = rows[0];
+      if (row === undefined) return null;
+      const record = yield* decodeRecord(row.record_json);
+      if (
+        row.invocation_id !== record.invocationId ||
+        row.intent_key !== record.intentKey ||
+        row.project_id !== record.projectId ||
+        row.immutable_json !== immutable(record)
+      ) {
+        return yield* new AgentRoutineRepositoryError({
+          operation: "get",
+          cause: "Stored invocation identity does not match its record",
+        });
+      }
+      return record;
     },
     (effect) => wrap("get", effect),
   );

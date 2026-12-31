@@ -280,6 +280,7 @@ import * as UsageService from "./usage/UsageService.ts";
 import * as WrappedService from "./wrapped/WrappedService.ts";
 import * as CodexUsageHistory from "./usage/CodexUsageHistory.ts";
 import * as RuntimeLayer from "./orchestration-v2/runtimeLayer.ts";
+import * as EventStore from "./orchestration-v2/EventStore.ts";
 import * as ThreadViewers from "./orchestration-v2/ThreadViewers.ts";
 import * as WorkflowForge from "./workflows/WorkflowForge.ts";
 import * as ProjectStore from "./orchestration-v2/ProjectStore.ts";
@@ -952,6 +953,7 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
       ),
     ),
     Layer.provideMerge(layerOrchestrationApplication),
+    Layer.provideMerge(EventStore.layerFromOrchestrationEventStore),
     // One hub, which the feeders above and the workflow store inside the runtime publish to.
     Layer.provideMerge(MilestoneHub.layer),
     Layer.provideMerge(Layer.merge(layerTaskFolders, LayoutCommandApprovalWrites.layer)),
@@ -1283,7 +1285,7 @@ export const layerApplication = Layer.unwrap(
                     }),
                   ),
                 ),
-              { discard: true },
+              { discard: true, concurrency: "unbounded" },
             ),
           ),
           Effect.catch((cause) => Effect.logWarning("Routine recovery unavailable", { cause })),

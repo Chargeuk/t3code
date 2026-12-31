@@ -263,6 +263,7 @@ export interface ThreadManagementWaitInput {
   readonly untilOutput?: boolean;
   /** Return as soon as the run leaves the queue: it started, or Send now moved its message. */
   readonly untilStarted?: boolean;
+  readonly includeWaitAnchor?: boolean;
 }
 
 export interface ThreadManagementWaitResult {
@@ -272,6 +273,7 @@ export interface ThreadManagementWaitResult {
   readonly timedOut: boolean;
   /** With `untilDelegatedWorkSettled`, once settled: the run with the thread's final answer. */
   readonly resultRun?: OrchestrationV2Run;
+  readonly anchorMessageId?: MessageId;
 }
 
 export interface ThreadManagementInterruptInput {
@@ -1558,15 +1560,19 @@ const make = Effect.gen(function* () {
       }
       let current = found;
       let chain = runs;
+      let anchorVerified = true;
       if (input.runId === undefined && found.status === "cancelled") {
         current = latestUnheldRun(runs.filter((run) => run.ordinal <= found.ordinal)) ?? found;
       } else if (found.status === "cancelled") {
         // Send now cancels the queued run. Its message can move again if the turn
         // declines it or ends without reading it, so follow the message on each read.
         const movedTo = yield* messageRunId(found.userMessageId);
+        if (movedTo == null) anchorVerified = false;
         if (movedTo != null && movedTo !== found.id) {
           chain = yield* readRunsWith([movedTo]);
-          current = chain.find((run) => run.id === movedTo) ?? found;
+          const movedRun = chain.find((run) => run.id === movedTo);
+          if (movedRun === undefined) anchorVerified = false;
+          current = movedRun ?? found;
         }
         anchorRun = current;
       }
@@ -1636,11 +1642,17 @@ const make = Effect.gen(function* () {
           Queue.offerUnsafe(steerDeliveries, { runId: anchorRun.id, afterSequence });
         }
         if (unread || (yield* messageRunId(messageId)) !== anchorRun.id) {
-          return { run, held: true, settled: false };
+          return {
+            run,
+            held: true,
+            settled: false,
+            anchorMessageId: anchorVerified ? anchorRun.userMessageId : undefined,
+          };
         }
       }
       return {
         run,
+        anchorMessageId: anchorVerified ? anchorRun.userMessageId : undefined,
         held: false,
         settled:
           (terminal && !pending && !owesOutput(run)) ||
@@ -1908,6 +1920,9 @@ const make = Effect.gen(function* () {
         ? { pendingQuestionRequestIds: current.pendingQuestionRequestIds }
         : {}),
       ...(current.resultRun === undefined ? {} : { resultRun: current.resultRun }),
+      ...(input.includeWaitAnchor && current.anchorMessageId !== undefined
+        ? { anchorMessageId: current.anchorMessageId }
+        : {}),
     });
     const initial = yield* evaluate(runs);
     if (initial.settled) return settledResult(initial);
