@@ -422,6 +422,7 @@ export class ProviderSessionManagerV2 extends Context.Service<
 interface LiveSessionEntry {
   readonly openedCwd: string | null;
   readonly attachedThreadIds: ReadonlySet<ThreadId>;
+  readonly attachmentIdentities: ReadonlyMap<ThreadId, object>;
   readonly lastDetachedThreadId?: ThreadId;
   readonly loadedProviderThreadKeyByThread: ReadonlyMap<ThreadId, string>;
   /** Scope revocation to recorded credential ids so superseded sessions cannot revoke replacements opened before detach. */
@@ -1790,9 +1791,10 @@ export const layerWithOptions = (
           threadId: ThreadId,
           providerThread: OrchestrationV2ProviderThread,
           loadedAt: DateTime.Utc,
+          isCurrent: Effect.Effect<boolean>,
         ) {
           const { subagentOutcome, driver, providerSessionId } = runtime;
-          if (subagentOutcome === undefined) return;
+          if (subagentOutcome === undefined || !(yield* isCurrent)) return;
           const { subagents } = yield* projectionStore.getThreadRecords(threadId, ["subagents"], {
             subagentStatuses: ACTIVE_SUBAGENT_STATUSES,
           });
@@ -1806,18 +1808,19 @@ export const layerWithOptions = (
               DateTime.isGreaterThan(startedAt, loadedAt)
             )
               return;
+            if (!(yield* isCurrent)) return;
             const child = (yield* projectionStore.getThreadRecords(childThreadId, [
               "providerThreads",
             ])).providerThreads.find((thread) => thread.id === subagent.providerThreadId);
             const nativeThreadId = child?.nativeThreadRef?.nativeId;
-            if (nativeThreadId == null) return;
+            if (nativeThreadId == null || !(yield* isCurrent)) return;
             const outcome = yield* subagentOutcome({
               providerThread,
               subagentId: subagent.id,
               nativeThreadId,
               startedAt,
             });
-            if (outcome === undefined) return;
+            if (outcome === undefined || !(yield* isCurrent)) return;
             yield* writeReleasedSubagentEvents(
               { threadId, providerSessionId, providerThreadId: providerThread.id, driver },
               loadedAt,
@@ -2467,6 +2470,7 @@ export const layerWithOptions = (
             updated.set(sessionKey(input.providerSessionId), {
               ...entry,
               attachedThreadIds: new Set([...entry.attachedThreadIds, input.threadId]),
+              attachmentIdentities: new Map(entry.attachmentIdentities).set(input.threadId, {}),
               idleFiber: null,
             });
             return [{ runtime: entry.runtime, idleFiber: entry.idleFiber }, updated] as const;
@@ -2490,12 +2494,15 @@ export const layerWithOptions = (
           }
           const attachedThreadIds = new Set(entry.attachedThreadIds);
           attachedThreadIds.delete(input.threadId);
+          const attachmentIdentities = new Map(entry.attachmentIdentities);
+          attachmentIdentities.delete(input.threadId);
           const loadedProviderThreadKeyByThread = new Map(entry.loadedProviderThreadKeyByThread);
           loadedProviderThreadKeyByThread.delete(input.threadId);
           const updated = new Map(current);
           updated.set(key, {
             ...entry,
             attachedThreadIds,
+            attachmentIdentities,
             loadedProviderThreadKeyByThread,
           });
           return updated;
@@ -3054,12 +3061,15 @@ export const layerWithOptions = (
                       );
                     const attachedThreadIds = new Set(latest.attachedThreadIds);
                     if (detach) attachedThreadIds.delete(input.threadId);
+                    const attachmentIdentities = new Map(latest.attachmentIdentities);
+                    if (detach) attachmentIdentities.delete(input.threadId);
                     if (detach) latest.internetAddressByThread.delete(input.threadId);
                     return [
                       detach,
                       new Map(current).set(key, {
                         ...latest,
                         attachedThreadIds,
+                        attachmentIdentities,
                         ...(detach ? { lastDetachedThreadId: input.threadId } : {}),
                       }),
                     ] as const;
@@ -3344,32 +3354,45 @@ export const layerWithOptions = (
                 }),
               ),
               Effect.andThen(
-                isProviderThreadLoaded({ providerSessionId, threadId, providerThreadKey }),
-              ),
-              Effect.flatMap((loaded) =>
-                loaded
-                  ? Effect.succeed(input.providerThread)
-                  : Effect.gen(function* () {
-                      const loadedAt = yield* DateTime.now;
-                      const resumed = yield* runtime.resumeThread(input);
-                      const entry = (yield* Ref.get(sessions)).get(sessionKey(providerSessionId));
-                      if (entry?.runtime === runtime) {
-                        yield* settleLeftoverSubagents(runtime, threadId, resumed, loadedAt).pipe(
-                          Effect.ignore({ log: true }),
-                          Effect.forkIn(entry.scope),
-                        );
-                      }
-                      return resumed;
+                Effect.gen(function* () {
+                  const key = sessionKey(providerSessionId);
+                  const entry = (yield* Ref.get(sessions)).get(key);
+                  const identity =
+                    entry?.runtime === runtime
+                      ? entry.attachmentIdentities.get(threadId)
+                      : undefined;
+                  const isCurrent = Ref.get(sessions).pipe(
+                    Effect.map((current) => {
+                      const live = current.get(key);
+                      return (
+                        identity !== undefined &&
+                        live?.runtime === runtime &&
+                        live.attachmentIdentities.get(threadId) === identity
+                      );
                     }),
-              ),
-              Effect.tap((providerThread) =>
-                markProviderThreadLoaded({
-                  providerSessionId,
-                  threadId,
-                  runtime,
-                  providerThreadKey: providerThreadLoadKey({
+                  );
+                  const stale = () =>
+                    new ProviderAdapter.ProviderAdapterThreadInUseError({
+                      driver: runtime.driver,
+                      providerThreadId: input.providerThread.id,
+                      detail: "The provider attachment changed while the thread was resuming.",
+                      cause: new Error(
+                        "The provider attachment changed while the thread was resuming.",
+                      ),
+                    });
+                  if (!(yield* isCurrent)) return yield* stale();
+                  const loaded = yield* isProviderThreadLoaded({
+                    providerSessionId,
+                    threadId,
+                    providerThreadKey,
+                  });
+                  const loadedAt = yield* DateTime.now;
+                  const resumed = loaded
+                    ? input.providerThread
+                    : yield* runtime.resumeThread(input);
+                  const resumedKey = providerThreadLoadKey({
                     runtime,
-                    providerThread,
+                    providerThread: resumed,
                     ...(input.modelSelection === undefined
                       ? {}
                       : { modelSelection: input.modelSelection }),
@@ -3377,7 +3400,36 @@ export const layerWithOptions = (
                       ? {}
                       : { runtimePolicy: input.runtimePolicy }),
                     ...(input.profile === undefined ? {} : { profile: input.profile }),
-                  }),
+                  });
+                  const published = yield* Ref.modify(sessions, (current) => {
+                    const live = current.get(key);
+                    if (
+                      identity === undefined ||
+                      live?.runtime !== runtime ||
+                      live.attachmentIdentities.get(threadId) !== identity
+                    )
+                      return [false, current] as const;
+                    const loadedProviderThreadKeyByThread = new Map(
+                      live.loadedProviderThreadKeyByThread,
+                    );
+                    loadedProviderThreadKeyByThread.set(threadId, resumedKey);
+                    return [
+                      true,
+                      new Map(current).set(key, { ...live, loadedProviderThreadKeyByThread }),
+                    ] as const;
+                  });
+                  if (!published) return yield* stale();
+                  if (!loaded && entry !== undefined && (yield* isCurrent)) {
+                    yield* settleLeftoverSubagents(
+                      runtime,
+                      threadId,
+                      resumed,
+                      loadedAt,
+                      isCurrent,
+                    ).pipe(Effect.ignore({ log: true }), Effect.forkIn(entry.scope));
+                  }
+                  if (!(yield* isCurrent)) return yield* stale();
+                  return resumed;
                 }),
               ),
             );
@@ -4381,6 +4433,7 @@ export const layerWithOptions = (
               const entry: LiveSessionEntry = {
                 openedCwd: cwd,
                 attachedThreadIds: new Set([input.threadId]),
+                attachmentIdentities: new Map([[input.threadId, {}]]),
                 loadedProviderThreadKeyByThread: new Map(),
                 mcpCredentialIdByThread:
                   mcpCredentialId === undefined
@@ -4703,6 +4756,8 @@ export const layerWithOptions = (
               }
               const attachedThreadIds = new Set(entry.attachedThreadIds);
               attachedThreadIds.delete(input.threadId);
+              const attachmentIdentities = new Map(entry.attachmentIdentities);
+              attachmentIdentities.delete(input.threadId);
               entry.internetAddressByThread.delete(input.threadId);
               const loadedProviderThreadKeyByThread = new Map(
                 entry.loadedProviderThreadKeyByThread,
@@ -4726,6 +4781,7 @@ export const layerWithOptions = (
               const updatedEntry = {
                 ...entry,
                 attachedThreadIds,
+                attachmentIdentities,
                 lastDetachedThreadId: input.threadId,
                 loadedProviderThreadKeyByThread,
                 mcpCredentialIdByThread,

@@ -474,24 +474,7 @@ const make = Effect.gen(function* () {
         creationSource: "web",
         onAccepted: (threadId, replayed) =>
           replayed
-            ? repository.getAssociation(threadId).pipe(
-                Effect.flatMap((association) => {
-                  const origin = definition.origin;
-                  const stored = association?.origin;
-                  if (
-                    association?.profileName !== definition.name ||
-                    stored?.kind !== origin.kind ||
-                    stored.root !== origin.root ||
-                    (origin.kind === "codeinfo" &&
-                      (stored.kind !== "codeinfo" || stored.supportRoot !== origin.supportRoot))
-                  ) {
-                    return Effect.fail(
-                      error("launch", "replayed launch has no matching profile association"),
-                    );
-                  }
-                  return Effect.void;
-                }),
-              )
+            ? Effect.fail(error("launch", "replayed empty launch has unverified original intent"))
             : repository.bindAssociation(threadId, {
                 profileName: definition.name,
                 origin: definition.origin,

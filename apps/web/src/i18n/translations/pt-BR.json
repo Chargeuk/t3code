@@ -13342,9 +13342,9 @@
   "5ceb24cf7fda7bf3": "Parar rotina",
   "bb654abb972faca6": "Você não tem permissão para parar esta rotina.",
   "4ded69266072369e": "Trabalhando…",
-  "aa2523580c7768ac": "Plan scope handoff is unavailable; using the working repository only.",
-  "c234091865d25690": "Plan scope handoff is invalid; using the working repository only.",
-  "eb1e757b2ceda2bd": "Plan scope skipped an invalid repository path.",
-  "582c171117fd791a": "Plan scope skipped an unavailable or unindexed repository.",
-  "dba70da63bffcb52": "Plan scope skipped a duplicate repository."
+  "aa2523580c7768ac": "A transferência do escopo do plano está indisponível; apenas o repositório de trabalho será usado.",
+  "c234091865d25690": "A transferência do escopo do plano é inválida; apenas o repositório de trabalho será usado.",
+  "eb1e757b2ceda2bd": "O escopo do plano ignorou um caminho de repositório inválido.",
+  "582c171117fd791a": "O escopo do plano ignorou um repositório indisponível ou não indexado.",
+  "dba70da63bffcb52": "O escopo do plano ignorou um repositório duplicado."
 }

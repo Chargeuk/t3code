@@ -180,35 +180,53 @@ const make = Effect.gen(function* () {
     relativePath: string,
     operation: string,
     preserveBom = false,
-    rejectDangling = false,
+    assetDirectory?: string,
   ) {
     const isLinux = (yield* HostProcess.Platform) === "linux";
     const candidate = yield* workspacePaths
       .resolveRelativePathWithinRoot({ workspaceRoot: root, relativePath })
       .pipe(Effect.mapError((cause) => failure(operation, relativePath, "invalid path", cause)));
+    const directory =
+      assetDirectory === undefined
+        ? undefined
+        : yield* workspacePaths
+            .resolveRelativePathWithinRoot({ workspaceRoot: root, relativePath: assetDirectory })
+            .pipe(
+              Effect.mapError((cause) => failure(operation, relativePath, "invalid path", cause)),
+            );
+    if (directory && !within(directory.absolutePath, candidate.absolutePath))
+      return yield* failure(operation, relativePath, "invalid path");
     return yield* Effect.tryPromise({
       try: async () => {
         let realRoot: string | undefined;
+        let realDirectory: string | undefined;
         let realFile: string;
         try {
           realRoot = await NodeFSP.realpath(root);
+          if (directory) {
+            realDirectory = await NodeFSP.realpath(directory.absolutePath);
+            if (!within(realRoot, realDirectory)) throw new Error("outside authorized root");
+          }
           realFile = await NodeFSP.realpath(candidate.absolutePath);
         } catch (cause) {
           if ((cause as NodeJS.ErrnoException).code === "ENOENT") {
-            if (rejectDangling && realRoot !== undefined) {
-              let parent: string;
-              try {
-                parent = await NodeFSP.realpath(path.dirname(candidate.absolutePath));
-              } catch (parentCause) {
-                if ((parentCause as NodeJS.ErrnoException).code === "ENOENT") return undefined;
-                throw parentCause;
-              }
-              if (!within(realRoot, parent)) throw new Error("outside authorized root", { cause });
-              try {
-                await NodeFSP.lstat(path.join(parent, path.basename(candidate.absolutePath)));
-              } catch (statCause) {
-                if ((statCause as NodeJS.ErrnoException).code === "ENOENT") return undefined;
-                throw statCause;
+            if (directory && realRoot !== undefined) {
+              let current = path.resolve(root);
+              let resolvedDirectory: string | undefined;
+              for (const part of path.relative(current, candidate.absolutePath).split(path.sep)) {
+                current = path.join(current, part);
+                try {
+                  await NodeFSP.lstat(current);
+                } catch (statCause) {
+                  if ((statCause as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+                  throw statCause;
+                }
+                const resolved = await NodeFSP.realpath(current);
+                if (!within(realRoot, resolved))
+                  throw new Error("outside authorized root", { cause });
+                if (current === directory.absolutePath) resolvedDirectory = resolved;
+                if (resolvedDirectory && !within(resolvedDirectory, resolved))
+                  throw new Error("outside authorized asset directory", { cause });
               }
               throw cause;
             }
@@ -217,6 +235,8 @@ const make = Effect.gen(function* () {
           throw cause;
         }
         if (!within(realRoot, realFile)) throw new Error("outside authorized root");
+        if (realDirectory && !within(realDirectory, realFile))
+          throw new Error("outside authorized asset directory");
         const before = isLinux ? undefined : await NodeFSP.lstat(realFile, { bigint: true });
         const handle = await NodeFSP.open(
           realFile,
@@ -253,12 +273,13 @@ const make = Effect.gen(function* () {
     name: string,
   ) {
     const root = origin.root;
+    const profileDirectory = catalogFile(origin, name);
     const configText = yield* read(
       root,
       catalogFile(origin, `${name}/config.toml`),
       "read profile",
       false,
-      true,
+      profileDirectory,
     );
     if (configText === undefined) return undefined;
     const config = yield* Effect.try({
@@ -269,12 +290,15 @@ const make = Effect.gen(function* () {
       root,
       catalogFile(origin, `${name}/description.md`),
       "read description",
+      false,
+      profileDirectory,
     );
     const originalPrompt = yield* read(
       root,
       catalogFile(origin, `${name}/system_prompt.txt`),
       "read instructions",
       true,
+      profileDirectory,
     );
     const systemPrompt =
       origin.kind === "codeinfo"
@@ -477,6 +501,8 @@ const make = Effect.gen(function* () {
         origin.root,
         catalogFile(origin, `${input.agent.name}/commands/${input.commandName}.json`),
         "read routine",
+        false,
+        catalogFile(origin, `${input.agent.name}/commands`),
       );
       if (text === undefined) continue;
       const json = yield* decodeRoutineJson(text).pipe(
@@ -599,6 +625,8 @@ const make = Effect.gen(function* () {
         candidate.root,
         `${candidate.prefix}/${file.replaceAll("\\", "/")}`,
         "read markdown",
+        false,
+        candidate.prefix,
       );
       if (content !== undefined)
         return content.trim()

@@ -4810,10 +4810,7 @@ const layerWsRpc = (
             function* (input: RoutineProgressInput) {
               yield* threadManagement.getProjectThreadRecords(input, []);
               const records = yield* agentRoutines.listForThread(input.projectId, input.threadId);
-              return yield* Effect.try({
-                try: () => RoutineService.routineProgressSnapshot(records),
-                catch: (cause) => ({ _tag: "RoutineSnapshotError" as const, cause }),
-              });
+              return yield* RoutineService.routineProgressSnapshot(records);
             },
             Effect.tapError((cause) =>
               Effect.logWarning("Routine progress request failed", { cause }),
@@ -4838,12 +4835,7 @@ const layerWsRpc = (
                   ),
                 ),
             ).pipe(
-              Stream.mapEffect((records) =>
-                Effect.try({
-                  try: () => RoutineService.routineProgressSnapshot(records),
-                  catch: (cause) => ({ _tag: "RoutineSnapshotError" as const, cause }),
-                }),
-              ),
+              Stream.mapEffect(RoutineService.routineProgressSnapshot),
               Stream.tapError((cause) =>
                 Effect.logWarning("Routine progress subscription failed", { cause }),
               ),

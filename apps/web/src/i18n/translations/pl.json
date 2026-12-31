@@ -14259,9 +14259,9 @@
   "5ceb24cf7fda7bf3": "Zatrzymaj procedurę",
   "bb654abb972faca6": "Nie masz uprawnień do zatrzymania tej procedury.",
   "4ded69266072369e": "Działanie…",
-  "aa2523580c7768ac": "Plan scope handoff is unavailable; using the working repository only.",
-  "c234091865d25690": "Plan scope handoff is invalid; using the working repository only.",
-  "eb1e757b2ceda2bd": "Plan scope skipped an invalid repository path.",
-  "582c171117fd791a": "Plan scope skipped an unavailable or unindexed repository.",
-  "dba70da63bffcb52": "Plan scope skipped a duplicate repository."
+  "aa2523580c7768ac": "Przekazanie zakresu planu jest niedostępne; użyte zostanie tylko repozytorium robocze.",
+  "c234091865d25690": "Przekazanie zakresu planu jest nieprawidłowe; użyte zostanie tylko repozytorium robocze.",
+  "eb1e757b2ceda2bd": "W zakresie planu pominięto nieprawidłową ścieżkę repozytorium.",
+  "582c171117fd791a": "W zakresie planu pominięto niedostępne lub niezindeksowane repozytorium.",
+  "dba70da63bffcb52": "W zakresie planu pominięto zduplikowane repozytorium."
 }

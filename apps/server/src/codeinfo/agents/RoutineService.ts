@@ -1,4 +1,4 @@
-import { PositiveInt, TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
+import { PositiveInt } from "@t3tools/contracts/baseSchemas";
 import * as Agents from "@t3tools/contracts/codeinfo/agents";
 import { hashTelemetryId } from "@t3tools/shared/telemetryId";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
@@ -11,28 +11,39 @@ export const routineDefinitionFingerprint = (definition: RoutineDefinition): str
   hashTelemetryId(encodeJson(definition));
 
 /** Convert durable records to the public thread-scoped history shape. */
-export const routineProgressSnapshot = (
-  records: ReadonlyArray<RoutineRecord>,
-): Agents.RoutineProgressSnapshot => ({
-  invocations: records.flatMap((record) => {
-    if (record.threadId === null) return [];
-    return [
-      {
+export const routineProgressSnapshot = Effect.fn("RoutineService.routineProgressSnapshot")(
+  function* (records: ReadonlyArray<RoutineRecord>) {
+    const invocations = yield* Effect.forEach(records, (record) => {
+      if (record.threadId === null)
+        return Effect.logWarning("Routine progress record unavailable", {
+          invocationId: record.invocationId,
+          cause: "Missing thread association",
+        }).pipe(Effect.as([]));
+      const threadId = record.threadId;
+      return decodeRoutineProgress({
         invocationId: record.invocationId,
         projectId: record.projectId,
-        threadId: record.threadId,
-        profileName: TrimmedNonEmptyString.make(record.profileName),
-        commandName: TrimmedNonEmptyString.make(record.commandName),
+        threadId,
+        profileName: record.profileName,
+        commandName: record.commandName,
         status: record.status,
-        totalSteps: PositiveInt.make(record.totalSteps),
-        currentStep:
-          record.currentStep > record.totalSteps ? null : PositiveInt.make(record.currentStep),
+        totalSteps: record.totalSteps,
+        currentStep: record.currentStep > record.totalSteps ? null : record.currentStep,
         items: record.items,
         updatedAt: record.updatedAt,
-      },
-    ];
-  }),
-});
+      }).pipe(
+        Effect.map((invocation) => [invocation]),
+        Effect.catch((cause) =>
+          Effect.logWarning("Routine progress record unavailable", {
+            invocationId: record.invocationId,
+            cause,
+          }).pipe(Effect.as([])),
+        ),
+      );
+    });
+    return { invocations: invocations.flat() };
+  },
+);
 
 import { CommandId, MessageId } from "@t3tools/contracts/baseSchemas";
 import * as Context from "effect/Context";
@@ -53,6 +64,7 @@ import * as Definitions from "./AgentDefinitionService.ts";
 import * as Repository from "./AgentRoutineRepository.ts";
 import * as Named from "./NamedAgentService.ts";
 
+const decodeRoutineProgress = Schema.decodeEffect(Agents.RoutineProgress);
 const encodeJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 
 export class RoutineExecutionError extends Schema.TaggedError<RoutineExecutionError>()(

@@ -8712,9 +8712,9 @@
   "c2ddcb94b5419783": "Nachricht (optional)",
   "b15b0600a222895d": "Routinenverlauf",
   "ff74084e62c7f7d2": "Routinenverlauf wird geladen…",
-  "aa2523580c7768ac": "Plan scope handoff is unavailable; using the working repository only.",
-  "c234091865d25690": "Plan scope handoff is invalid; using the working repository only.",
-  "eb1e757b2ceda2bd": "Plan scope skipped an invalid repository path.",
-  "582c171117fd791a": "Plan scope skipped an unavailable or unindexed repository.",
-  "dba70da63bffcb52": "Plan scope skipped a duplicate repository."
+  "aa2523580c7768ac": "Die Übergabe des Planumfangs ist nicht verfügbar; es wird nur das Arbeitsrepository verwendet.",
+  "c234091865d25690": "Die Übergabe des Planumfangs ist ungültig; es wird nur das Arbeitsrepository verwendet.",
+  "eb1e757b2ceda2bd": "Der Planumfang hat einen ungültigen Repository-Pfad übersprungen.",
+  "582c171117fd791a": "Der Planumfang hat ein nicht verfügbares oder nicht indiziertes Repository übersprungen.",
+  "dba70da63bffcb52": "Der Planumfang hat ein doppeltes Repository übersprungen."
 }

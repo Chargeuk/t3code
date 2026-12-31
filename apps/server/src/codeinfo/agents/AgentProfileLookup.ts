@@ -85,7 +85,9 @@ export const layer = Layer.effect(
                 ? "invalid profile auto-compact token limit"
                 : unsupported.includes("profile setting: model_reasoning_summary")
                   ? "unsupported profile reasoning summary"
-                  : "unsupported profile configuration",
+                  : unsupported.includes("profile setting: hide_agent_reasoning")
+                    ? "unsupported profile hide_agent_reasoning setting"
+                    : "unsupported profile configuration",
               cause: unsupported,
             });
           }

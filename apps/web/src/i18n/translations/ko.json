@@ -12622,9 +12622,9 @@
   "5ceb24cf7fda7bf3": "루틴 중지",
   "bb654abb972faca6": "이 루틴을 중지할 권한이 없습니다.",
   "4ded69266072369e": "작업 중…",
-  "aa2523580c7768ac": "Plan scope handoff is unavailable; using the working repository only.",
-  "c234091865d25690": "Plan scope handoff is invalid; using the working repository only.",
-  "eb1e757b2ceda2bd": "Plan scope skipped an invalid repository path.",
-  "582c171117fd791a": "Plan scope skipped an unavailable or unindexed repository.",
-  "dba70da63bffcb52": "Plan scope skipped a duplicate repository."
+  "aa2523580c7768ac": "계획 범위 전달을 사용할 수 없어 작업 중인 저장소만 사용합니다.",
+  "c234091865d25690": "계획 범위 전달이 유효하지 않아 작업 중인 저장소만 사용합니다.",
+  "eb1e757b2ceda2bd": "계획 범위에서 유효하지 않은 저장소 경로를 건너뛰었습니다.",
+  "582c171117fd791a": "계획 범위에서 사용할 수 없거나 인덱싱되지 않은 저장소를 건너뛰었습니다.",
+  "dba70da63bffcb52": "계획 범위에서 중복된 저장소를 건너뛰었습니다."
 }

@@ -12409,9 +12409,9 @@
   "5ceb24cf7fda7bf3": "停止例程",
   "bb654abb972faca6": "你没有停止此例程的权限。",
   "4ded69266072369e": "处理中…",
-  "aa2523580c7768ac": "Plan scope handoff is unavailable; using the working repository only.",
-  "c234091865d25690": "Plan scope handoff is invalid; using the working repository only.",
-  "eb1e757b2ceda2bd": "Plan scope skipped an invalid repository path.",
-  "582c171117fd791a": "Plan scope skipped an unavailable or unindexed repository.",
-  "dba70da63bffcb52": "Plan scope skipped a duplicate repository."
+  "aa2523580c7768ac": "无法获取计划范围的交接信息；仅使用当前工作仓库。",
+  "c234091865d25690": "计划范围的交接信息无效；仅使用当前工作仓库。",
+  "eb1e757b2ceda2bd": "计划范围已跳过无效的仓库路径。",
+  "582c171117fd791a": "计划范围已跳过不可用或未建立索引的仓库。",
+  "dba70da63bffcb52": "计划范围已跳过重复的仓库。"
 }

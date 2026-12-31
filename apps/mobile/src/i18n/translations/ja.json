@@ -8568,9 +8568,9 @@
   "c2ddcb94b5419783": "メッセージ（任意）",
   "b15b0600a222895d": "ルーチン履歴",
   "ff74084e62c7f7d2": "ルーチン履歴を読み込み中…",
-  "aa2523580c7768ac": "Plan scope handoff is unavailable; using the working repository only.",
-  "c234091865d25690": "Plan scope handoff is invalid; using the working repository only.",
-  "eb1e757b2ceda2bd": "Plan scope skipped an invalid repository path.",
-  "582c171117fd791a": "Plan scope skipped an unavailable or unindexed repository.",
-  "dba70da63bffcb52": "Plan scope skipped a duplicate repository."
+  "aa2523580c7768ac": "プランの対象範囲の引き継ぎを利用できないため、作業中のリポジトリのみを使用します。",
+  "c234091865d25690": "プランの対象範囲の引き継ぎが無効なため、作業中のリポジトリのみを使用します。",
+  "eb1e757b2ceda2bd": "プランの対象範囲で無効なリポジトリパスをスキップしました。",
+  "582c171117fd791a": "プランの対象範囲で利用できないかインデックス未登録のリポジトリをスキップしました。",
+  "dba70da63bffcb52": "プランの対象範囲で重複するリポジトリをスキップしました。"
 }
