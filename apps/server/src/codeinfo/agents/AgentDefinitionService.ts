@@ -156,8 +156,6 @@ const make = Effect.gen(function* () {
       !/[\\/]/.test(name)
     );
   };
-  const catalogRoot = (origin: CatalogOrigin) =>
-    origin.kind === "codeinfo" ? origin.root : path.join(origin.root, "t3_agents");
   const catalogFile = (origin: CatalogOrigin, relative: string) =>
     origin.kind === "codeinfo" ? relative : `t3_agents/${relative}`;
   const origins = (input: CatalogInputs): CatalogOrigin[] => [
@@ -180,6 +178,7 @@ const make = Effect.gen(function* () {
     operation: string,
     preserveBom = false,
     assetDirectory?: string,
+    excludeProjectMarkdown = false,
   ) {
     const isLinux = (yield* HostProcess.Platform) === "linux";
     const candidate = yield* workspacePaths
@@ -199,12 +198,27 @@ const make = Effect.gen(function* () {
       try: async () => {
         let realRoot: string | undefined;
         let realDirectory: string | undefined;
+        let realWorkflowDirectory: string | undefined;
         let realFile: string;
         try {
           realRoot = await NodeFSP.realpath(root);
           if (directory) {
             realDirectory = await NodeFSP.realpath(directory.absolutePath);
             if (!within(realRoot, realDirectory)) throw new Error("outside authorized root");
+            if (excludeProjectMarkdown) {
+              const workflowDirectory = path.join(realRoot, "codeinfo_markdown");
+              try {
+                realWorkflowDirectory = await NodeFSP.realpath(workflowDirectory);
+              } catch (cause) {
+                const code = (cause as NodeJS.ErrnoException).code;
+                if (code !== "ENOENT" && code !== "ENOTDIR" && code !== "ELOOP") throw cause;
+              }
+              if (
+                within(workflowDirectory, realDirectory) ||
+                (realWorkflowDirectory && within(realWorkflowDirectory, realDirectory))
+              )
+                throw new Error("outside authorized asset directory");
+            }
           }
           realFile = await NodeFSP.realpath(candidate.absolutePath);
         } catch (cause) {
@@ -234,6 +248,12 @@ const make = Effect.gen(function* () {
           throw cause;
         }
         if (!within(realRoot, realFile)) throw new Error("outside authorized root");
+        if (
+          excludeProjectMarkdown &&
+          (within(path.join(realRoot, "codeinfo_markdown"), realFile) ||
+            (realWorkflowDirectory && within(realWorkflowDirectory, realFile)))
+        )
+          throw new Error("outside authorized asset directory");
         if (realDirectory && !within(realDirectory, realFile))
           throw new Error("outside authorized asset directory");
         const before = isLinux ? undefined : await NodeFSP.lstat(realFile, { bigint: true });
@@ -428,6 +448,41 @@ const make = Effect.gen(function* () {
       unsupported,
     } satisfies AgentDefinition;
   });
+  const catalogDirectory = Effect.fn("AgentDefinitionService.catalogDirectory")(function* (
+    origin: CatalogOrigin,
+    operation: string,
+  ) {
+    const directory =
+      origin.kind === "codeinfo"
+        ? path.resolve(origin.root)
+        : (yield* workspacePaths
+            .resolveRelativePathWithinRoot({
+              workspaceRoot: origin.root,
+              relativePath: "t3_agents",
+            })
+            .pipe(
+              Effect.mapError((cause) => failure(operation, origin.kind, "invalid path", cause)),
+            )).absolutePath;
+    const root = yield* fs.realPath(origin.root).pipe(
+      Effect.catch((cause) =>
+        cause.reason._tag === "NotFound"
+          ? Effect.void
+          : Effect.fail(failure(operation, origin.kind, "unreadable catalog", cause)),
+      ),
+    );
+    if (root === undefined) return undefined;
+    const resolved = yield* fs.realPath(directory).pipe(
+      Effect.catch((cause) =>
+        cause.reason._tag === "NotFound"
+          ? Effect.void
+          : Effect.fail(failure(operation, origin.kind, "unreadable catalog", cause)),
+      ),
+    );
+    if (resolved === undefined) return undefined;
+    if (!within(root, resolved))
+      return yield* failure(operation, origin.kind, "unsafe directory");
+    return resolved;
+  });
   const resolve: AgentDefinitionService["Service"]["resolve"] = Effect.fn(
     "AgentDefinitionService.resolve",
   )(function* (input) {
@@ -437,6 +492,16 @@ const make = Effect.gen(function* () {
     if (input.origin && !available.some((origin) => sameOrigin(origin, input.origin!)))
       return yield* failure("resolve profile", input.name, "catalog origin unavailable");
     for (const origin of input.origin ? [input.origin] : available) {
+      const directory = yield* Effect.result(catalogDirectory(origin, "resolve profile"));
+      if (directory._tag === "Failure") {
+        if (!input.origin && directory.failure.reason === "unsafe directory") continue;
+        return yield* directory.failure;
+      }
+      if (directory.success === undefined) {
+        if (input.origin)
+          return yield* failure("resolve profile", input.name, "profile not found at origin");
+        continue;
+      }
       const profile = yield* loadProfile(origin, input.name);
       if (profile !== undefined) return profile;
       if (input.origin)
@@ -449,15 +514,23 @@ const make = Effect.gen(function* () {
       const summaries: AgentSummary[] = [];
       const seen = new Set<string>();
       for (const origin of origins(input)) {
-        const root = catalogRoot(origin);
-        const entries = yield* fs.readDirectoryEntries(root).pipe(
+        const entries = yield* Effect.gen(function* () {
+          const resolved = yield* catalogDirectory(origin, "list profiles");
+          if (resolved === undefined) return [];
+          return yield* fs.readDirectoryEntries(resolved).pipe(
+            Effect.catch((cause) =>
+              cause.reason._tag === "NotFound"
+                ? Effect.succeed([])
+                : Effect.fail(failure("list profiles", origin.kind, "unreadable catalog", cause)),
+            ),
+          );
+        }).pipe(
           Effect.catch((cause) =>
             Effect.gen(function* () {
-              if (cause.reason._tag !== "NotFound")
-                yield* Effect.logWarning("Agent catalog enumeration failed", {
-                  origin: origin.kind,
-                  cause: failure("list profiles", origin.kind, "unreadable catalog", cause),
-                });
+              yield* Effect.logWarning("Agent catalog enumeration failed", {
+                origin: origin.kind,
+                cause,
+              });
               return [];
             }),
           ),
@@ -618,23 +691,25 @@ const make = Effect.gen(function* () {
       return yield* failure("prepare markdown", file, "invalid path");
     const owner =
       input.agent.origin.kind === "codeinfo"
-        ? { root: input.agent.origin.supportRoot, prefix: "codeinfo_markdown" }
+        ? { root: input.agent.origin.supportRoot, prefix: "codeinfo_markdown", native: false }
         : {
             root: input.agent.origin.root,
             prefix:
               input.agent.origin.kind === "packaged"
                 ? "codeinfo_markdown"
                 : "pipelines/codeinfo_markdown",
+            native: input.agent.origin.kind === "project",
           };
     const roots = [
-      { root: input.workspaceRoot, prefix: "pipelines/codeinfo_markdown" },
+      { root: input.workspaceRoot, prefix: "pipelines/codeinfo_markdown", native: true },
       owner,
       ...(input.packagedSupportRoot
-        ? [{ root: input.packagedSupportRoot, prefix: "codeinfo_markdown" }]
+        ? [{ root: input.packagedSupportRoot, prefix: "codeinfo_markdown", native: false }]
         : []),
       ...(input.otherProjectRoots ?? []).map((root) => ({
         root,
         prefix: "pipelines/codeinfo_markdown",
+        native: true,
       })),
     ];
     for (const candidate of roots) {
@@ -644,6 +719,7 @@ const make = Effect.gen(function* () {
         "read markdown",
         false,
         candidate.prefix,
+        candidate.native,
       );
       if (content !== undefined)
         return content.trim()

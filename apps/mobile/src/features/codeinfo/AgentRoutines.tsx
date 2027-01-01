@@ -180,8 +180,18 @@ export function AgentRoutinesPanel({
     skipped: gt`Skipped`,
   };
 
+  const selectedAgent = catalog.data?.agents.find((agent) => agent.name === selection?.agent.name);
+  const selectedRoutine = selectedAgent?.routines.find(
+    (routine) => routine.name === selection?.routine?.name,
+  );
+  const selectionAvailable =
+    catalog.isSuccess &&
+    selectedAgent !== undefined &&
+    !selectedAgent.disabledReason &&
+    (!selection?.routine || (selectedRoutine !== undefined && !selectedRoutine.disabledReason));
+
   const start = async () => {
-    if (!selection || busy || !canLaunch) return;
+    if (!selection || busy || !canLaunch || !selectionAvailable) return;
     const number = Number(step);
     if (selection.routine && (!/^[1-9]\d*$/.test(step) || !Number.isSafeInteger(number))) {
       setError(gt`Enter a valid starting step.`);
@@ -331,7 +341,7 @@ export function AgentRoutinesPanel({
               <Button
                 label={gt`Start`}
                 loading={busy}
-                disabled={!canLaunch}
+                disabled={!canLaunch || !selectionAvailable}
                 onPress={() => void start()}
               />
             </View>

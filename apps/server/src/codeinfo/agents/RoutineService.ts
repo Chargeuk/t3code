@@ -34,6 +34,25 @@ export const routineProgressSnapshot = Effect.fn("RoutineService.routineProgress
           cause: "Missing thread association",
         }).pipe(Effect.as([]));
       const threadId = record.threadId;
+      const currentItem = record.items.find((item) => item.step === record.currentStep);
+      const currentStep =
+        (record.status === "failed" || record.status === "stopped") &&
+        record.active === null &&
+        (currentItem === undefined || currentItem.status === "pending")
+          ? record.items
+              .filter(
+                (item) =>
+                  item.step < record.currentStep &&
+                  (item.status === "completed" || item.status === "failed") &&
+                  (item.runId !== null || item.knowledgeRunId !== null),
+              )
+              .reduce<number | null>(
+                (latest, item) => (latest === null || item.step > latest ? item.step : latest),
+                null,
+              )
+          : record.currentStep > record.totalSteps
+            ? null
+            : record.currentStep;
       const operation =
         record.error !== null && Object.hasOwn(routineDiagnosticOperations, record.error)
           ? routineDiagnosticOperations[record.error as keyof typeof routineDiagnosticOperations]
@@ -54,7 +73,7 @@ export const routineProgressSnapshot = Effect.fn("RoutineService.routineProgress
         commandName: record.commandName,
         status: record.status,
         totalSteps: record.totalSteps,
-        currentStep: record.currentStep > record.totalSteps ? null : record.currentStep,
+        currentStep,
         items: record.items,
         ...(diagnostic === undefined ? {} : { diagnostic }),
         updatedAt: record.updatedAt,
@@ -222,7 +241,7 @@ const make = Effect.gen(function* () {
       return {
         ...base,
         active: done ? null : { ...active, knowledgeOutcomes: outcomes },
-        currentStep: done ? active.step + 1 : active.step,
+        currentStep: done && !base.stopRequested ? active.step + 1 : active.step,
         status: base.stopRequested
           ? "stopped"
           : done && active.step === base.totalSteps
@@ -371,7 +390,7 @@ const make = Effect.gen(function* () {
     const next: RoutineRecord = {
       ...previous,
       active: null,
-      currentStep: active.step + 1,
+      currentStep: success && !previous.stopRequested ? active.step + 1 : active.step,
       status: previous.stopRequested
         ? "stopped"
         : success
@@ -418,6 +437,7 @@ const make = Effect.gen(function* () {
       version: latest.version,
       stopRequested: true,
       status: "stopped",
+      currentStep: active.step,
     };
     if (
       !(yield* repository
@@ -538,6 +558,45 @@ const make = Effect.gen(function* () {
         return { ...accepted, version: current.version + 1 };
       }),
     );
+  });
+  const observeAccepted = Effect.fn("RoutineService.observeAccepted")(function* (
+    initial: RoutineRecord,
+    timeoutMs: number,
+  ) {
+    let record = initial;
+    const invocationId = record.invocationId;
+    while (
+      (record.status === "running" || record.status === "queued") &&
+      record.active?.phase === "accepted"
+    ) {
+      record = yield* settleAccepted(record, timeoutMs);
+      if (
+        (record.status === "running" || record.status === "queued") &&
+        record.active?.phase === "accepted"
+      ) {
+        const latest = yield* repository
+          .get(invocationId)
+          .pipe(Effect.mapError((cause) => fail("reload progress", cause)));
+        if (
+          latest === null ||
+          (encodeJson(latest) !== encodeJson(record) &&
+            !(
+              latest.version === record.version + 1 &&
+              latest.stopRequested &&
+              !record.stopRequested &&
+              encodeJson({
+                ...latest,
+                version: record.version,
+                stopRequested: false,
+                updatedAt: record.updatedAt,
+              }) === encodeJson(record)
+            ))
+        )
+          return yield* fail("reconcile accepted run");
+        record = latest;
+      }
+    }
+    return record;
   });
   const run = Effect.fn("RoutineService.runExistingText")(function* (
     input: Agents.AgentLaunchInput,
@@ -664,7 +723,16 @@ const make = Effect.gen(function* () {
               )
             )
               return yield* fail("reconcile invocation");
-            return yield* settleAccepted(existing, 1);
+            const verified = yield* settleAccepted(existing, 1);
+            if (
+              (verified.status !== "running" && verified.status !== "queued") ||
+              verified.active?.phase !== "accepted"
+            )
+              return verified;
+            yield* Deferred.succeed(admission, verified);
+            if (verified.stopRequested)
+              yield* stop({ invocationId, projectId: input.projectId, threadId });
+            return yield* observeAccepted(verified, Math.max(1, options?.timeoutMs ?? 30000));
           }
           if (
             (existing.status !== "running" && existing.status !== "queued") ||
@@ -678,8 +746,17 @@ const make = Effect.gen(function* () {
           const reconciled = yield* reconcileDispatching(existing);
           if (reconciled.active?.phase === "dispatching")
             return yield* fail("dispatch outcome unresolved");
-          if (reconciled.active?.phase === "accepted") return yield* settleAccepted(reconciled, 1);
-          return reconciled;
+          if (reconciled.active?.phase !== "accepted") return reconciled;
+          const verified = yield* settleAccepted(reconciled, 1);
+          if (
+            (verified.status !== "running" && verified.status !== "queued") ||
+            verified.active?.phase !== "accepted"
+          )
+            return verified;
+          yield* Deferred.succeed(admission, verified);
+          if (verified.stopRequested)
+            yield* stop({ invocationId, projectId: input.projectId, threadId });
+          return yield* observeAccepted(verified, Math.max(1, options?.timeoutMs ?? 30000));
         }
         const resolvedResult = yield* Effect.result(
           named
@@ -1312,31 +1389,7 @@ const make = Effect.gen(function* () {
           if (record.stopRequested) return record;
           const runId = record.active?.runId;
           if (runId === undefined) return yield* fail("missing accepted run");
-          while (record.status === "running" && record.active?.phase === "accepted") {
-            record = yield* settleAccepted(record, Math.max(1, options?.timeoutMs ?? 30000));
-            if (record.status === "running" && record.active?.phase === "accepted") {
-              const latest = yield* repository
-                .get(invocationId)
-                .pipe(Effect.mapError((cause) => fail("reload progress", cause)));
-              if (
-                latest === null ||
-                (encodeJson(latest) !== encodeJson(record) &&
-                  !(
-                    latest.version === record.version + 1 &&
-                    latest.stopRequested &&
-                    !record.stopRequested &&
-                    encodeJson({
-                      ...latest,
-                      version: record.version,
-                      stopRequested: false,
-                      updatedAt: record.updatedAt,
-                    }) === encodeJson(record)
-                  ))
-              )
-                return yield* fail("reconcile accepted run");
-              record = latest;
-            }
-          }
+          record = yield* observeAccepted(record, Math.max(1, options?.timeoutMs ?? 30000));
           if (record.status !== "running") return record;
           continue;
         }
@@ -1524,6 +1577,7 @@ const make = Effect.gen(function* () {
         }
         const itemKey = hashTelemetryId(encodeJson([CommandId.make(invocationId), active.step]));
         if (
+          record.items.filter((item) => item.step === active.step).length !== 1 ||
           !record.items.some((item) => item.step === active.step && item.runId === active.runId) ||
           active.commandId !== CommandId.make(`routine:${itemKey}`) ||
           active.messageId !== MessageId.make(`routine:${itemKey}`) ||

@@ -217,6 +217,9 @@ const make = Effect.gen(function* () {
             ...(resolved.success.description === undefined
               ? {}
               : { description: resolved.success.description }),
+            ...(threadId !== undefined && bound === null
+              ? { disabledReason: "thread has no matching profile association" }
+              : {}),
             routines: routines.map((routine) => ({
               name: routine.commandName,
               ...(routine.description === undefined ? {} : { description: routine.description }),

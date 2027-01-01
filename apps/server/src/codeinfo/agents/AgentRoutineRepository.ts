@@ -164,8 +164,9 @@ const make = Effect.gen(function* () {
         intent_key: string;
         immutable_json: string;
         project_id: string;
+        thread_id: string | null;
         record_json: string;
-      }>`SELECT invocation_id, intent_key, immutable_json, project_id, record_json FROM routine_invocations WHERE invocation_id = ${id}`;
+      }>`SELECT invocation_id, intent_key, immutable_json, project_id, thread_id, record_json FROM routine_invocations WHERE invocation_id = ${id}`;
       const row = rows[0];
       if (row === undefined) return null;
       const record = yield* decodeRecord(row.record_json);
@@ -173,6 +174,7 @@ const make = Effect.gen(function* () {
         row.invocation_id !== record.invocationId ||
         row.intent_key !== record.intentKey ||
         row.project_id !== record.projectId ||
+        row.thread_id !== record.threadId ||
         row.immutable_json !== immutable(record)
       ) {
         return yield* new AgentRoutineRepositoryError({
@@ -337,7 +339,12 @@ const make = Effect.gen(function* () {
             record_json: string;
           }>`SELECT record_json FROM routine_invocations WHERE invocation_id = ${id} AND project_id = ${projectId} AND thread_id = ${threadId}`;
           if (scoped[0] === undefined) return { applied: false, changed: false };
-          yield* decodeRecord(scoped[0].record_json);
+          const record = yield* decodeRecord(scoped[0].record_json);
+          if (record.threadId !== threadId)
+            return yield* new AgentRoutineRepositoryError({
+              operation: "requestStop",
+              cause: "Stored invocation identity does not match its record",
+            });
           const now = DateTime.formatIso(yield* DateTime.now);
           const rows =
             yield* sql`UPDATE routine_invocations SET stop_requested = 1, version = version + 1, record_json = json_set(record_json, '$.stopRequested', json('true'), '$.version', version + 1, '$.updatedAt', ${now}) WHERE invocation_id = ${id} AND project_id = ${projectId} AND thread_id = ${threadId} AND status IN ('queued', 'running') AND stop_requested = 0 RETURNING invocation_id`;
