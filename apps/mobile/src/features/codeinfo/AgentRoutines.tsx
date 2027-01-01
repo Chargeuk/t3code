@@ -153,7 +153,7 @@ export function AgentRoutinesPanel({
   const [busy, setBusy] = useState(false);
   const attempt = useRef<{ key: string; commandId: CommandId } | null>(null);
   const catalog = useEnvironmentQuery(
-    agentsEnvironment.agentCatalog({ environmentId, input: { projectId } }),
+    agentsEnvironment.agentCatalog({ environmentId, input: { projectId, threadId } }),
   );
   const live = useEnvironmentQuery(
     agentsEnvironment.routineLive({ environmentId, input: { projectId, threadId } }),

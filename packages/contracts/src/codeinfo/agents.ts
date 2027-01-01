@@ -16,7 +16,10 @@ import { OrchestrationV2ThreadLaunchInput } from "../orchestrationV2.ts";
 export const RoutineInvocationId = TrimmedNonEmptyString.pipe(Schema.brand("RoutineInvocationId"));
 export type RoutineInvocationId = typeof RoutineInvocationId.Type;
 
-export const AgentCatalogInput = Schema.Struct({ projectId: ProjectId });
+export const AgentCatalogInput = Schema.Struct({
+  projectId: ProjectId,
+  threadId: Schema.optionalKey(ThreadId),
+});
 export type AgentCatalogInput = typeof AgentCatalogInput.Type;
 // Descriptions and disabled reasons must be safe summaries, not definition contents.
 export const AgentCatalog = Schema.Struct({

@@ -176,7 +176,10 @@ function CatalogContents({
   }, []);
   const canLaunch = useAtomValue(agentsEnvironment.agentLaunch.permissionAtom(environmentId));
   const result = useAtomValue(
-    agentsEnvironment.agentCatalog({ environmentId, input: { projectId } }),
+    agentsEnvironment.agentCatalog({
+      environmentId,
+      input: { projectId, ...(threadId === undefined ? {} : { threadId }) },
+    }),
   );
   const catalog = AsyncResult.getOrElse(result, () => null);
   const startRoutine = async (profileName: string, commandName: string) => {

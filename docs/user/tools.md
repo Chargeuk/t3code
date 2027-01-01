@@ -154,7 +154,8 @@ Named Agent profiles live in `<project>/t3_agents/<name>/`. T3 reads `config.tom
 precedence over the optional CodeInfo2 catalog set in **Settings → Agent catalog** and bundled
 profiles. A project directory with only Routine command files can override Routines while the
 Agent profile still comes from its configured catalog. A selected profile stays tied to its source;
-if that origin is unavailable, T3 does not silently select a same-named profile from another
+for a thread already associated with that profile, T3 uses the saved catalog origin when showing its
+Routines. If that origin is unavailable, T3 does not silently select a same-named profile from another
 catalog.
 
 Routine definition files are JSON with a nonempty `Description` and a nonempty `items` array. Items use a
@@ -164,7 +165,9 @@ Routines when you have the required project, operation, and filesystem-read perm
 target the working project with `working`, or use `sourceId` when it matches that project's eligible
 indexed source. `plan_scope` uses the working project; if its optional plan handoff is missing or
 invalid, it continues with that project and reports a warning. Additional repository targets are not
-available. You can optionally start at a one-based step; earlier items are skipped and the remaining
+currently accessed: T3 warns and skips distinct roots when your access cannot be verified, while
+continuing with the working project's eligible indexed source. You can optionally start at a one-based
+step; earlier items are skipped and the remaining
 items still require their usual permissions. Review Routine history or stop a running Routine from the
 associated thread. After a server restart, T3 can reconcile work it already recorded as accepted, but
 does not start fresh Routine dispatches from where they left off. Fresh-thread Routines are unavailable.

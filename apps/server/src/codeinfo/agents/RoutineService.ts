@@ -541,13 +541,15 @@ const make = Effect.gen(function* () {
   });
   const run = Effect.fn("RoutineService.runExistingText")(function* (
     input: Agents.AgentLaunchInput,
-    options?: {
-      readonly waitMode?: "terminal" | "delegated";
-      readonly timeoutMs?: number;
-      readonly verifyKnowledgeCaller?: Effect.Effect<void, RoutineExecutionError>;
-    },
-    admission?: Deferred.Deferred<RoutineRecord, RoutineExecutionError>,
-    admissionOrigin?: string,
+    options:
+      | {
+          readonly waitMode?: "terminal" | "delegated";
+          readonly timeoutMs?: number;
+          readonly verifyKnowledgeCaller?: Effect.Effect<void, RoutineExecutionError>;
+        }
+      | undefined,
+    admission: Deferred.Deferred<RoutineRecord, RoutineExecutionError>,
+    admissionOrigin: string,
   ) {
     return yield* locks.withLock(
       input.commandId,
@@ -568,20 +570,15 @@ const make = Effect.gen(function* () {
           .pipe(Effect.mapError((cause) => fail("read association", cause)));
         if (association === null || association.profileName !== input.profileName)
           return yield* fail("validate association");
-        if (admissionOrigin !== undefined && encodeJson(association.origin) !== admissionOrigin)
+        if (encodeJson(association.origin) !== admissionOrigin)
           return yield* fail("validate association origin");
         const invocationId = Agents.RoutineInvocationId.make(input.commandId);
-        let existing = yield* repository
+        const existing = yield* repository
           .get(invocationId)
           .pipe(Effect.mapError((cause) => fail("read invocation", cause)));
-        if (
-          admission !== undefined &&
-          existing !== null &&
-          !existing.intentKey.startsWith("routine-v1:")
-        )
+        if (existing !== null && !existing.intentKey.startsWith("routine-v1:"))
           return yield* fail("reconcile invocation");
         const waitMode = options?.waitMode ?? "terminal";
-        const legacyIntentKey = hashTelemetryId(encodeJson([input, waitMode]));
         const canonicalIntent = (
           projectId: RoutineRecord["projectId"],
           scopedThreadId: RoutineRecord["threadId"],
@@ -603,38 +600,28 @@ const make = Effect.gen(function* () {
               mode,
             ]),
           )}`;
-        const canonicalEligible =
-          input.reuseExistingThread !== false &&
-          input.title === undefined &&
-          input.runtimeMode === undefined &&
-          input.interactionMode === undefined &&
-          input.workspaceStrategy === undefined;
-        const canonicalKey = canonicalEligible
-          ? canonicalIntent(
-              input.projectId,
-              threadId,
-              input.profileName,
-              commandName,
-              input.startStep ?? 1,
-              input.modelSelection,
-              waitMode,
-            )
-          : null;
+        const canonicalKey = canonicalIntent(
+          input.projectId,
+          threadId,
+          input.profileName,
+          commandName,
+          input.startStep ?? 1,
+          input.modelSelection,
+          waitMode,
+        );
         if (existing !== null) {
-          const matchesIntent = existing.intentKey.startsWith("routine-v1:")
-            ? canonicalKey !== null &&
-              existing.intentKey === canonicalKey &&
-              existing.intentKey ===
-                canonicalIntent(
-                  existing.projectId,
-                  existing.threadId,
-                  existing.profileName,
-                  existing.commandName,
-                  existing.startStep,
-                  existing.modelSelection,
-                  existing.waitMode,
-                )
-            : existing.intentKey === legacyIntentKey;
+          const matchesIntent =
+            existing.intentKey === canonicalKey &&
+            existing.intentKey ===
+              canonicalIntent(
+                existing.projectId,
+                existing.threadId,
+                existing.profileName,
+                existing.commandName,
+                existing.startStep,
+                existing.modelSelection,
+                existing.waitMode,
+              );
           if (
             existing.invocationId !== invocationId ||
             existing.projectId !== input.projectId ||
@@ -647,145 +634,53 @@ const make = Effect.gen(function* () {
             encodeJson(existing.origin) !== encodeJson(association.origin)
           )
             return yield* fail("reconcile invocation");
-          if (admission !== undefined) {
-            if (
-              existing.active === null &&
-              (existing.status === "completed" ||
-                existing.status === "failed" ||
-                existing.status === "stopped")
-            )
-              return existing;
-            if (
-              (existing.status === "running" || existing.status === "queued") &&
-              existing.active?.phase === "accepted"
-            ) {
-              const active = existing.active;
-              const key = hashTelemetryId(encodeJson([input.commandId, active.step]));
-              if (
-                !Number.isInteger(existing.startStep) ||
-                existing.startStep < 1 ||
-                !Number.isInteger(existing.totalSteps) ||
-                !Number.isInteger(active.step) ||
-                active.step !== existing.currentStep ||
-                active.step < existing.startStep ||
-                active.step > existing.totalSteps ||
-                active.commandId !== CommandId.make(`routine:${key}`) ||
-                active.messageId !== MessageId.make(`routine:${key}`) ||
-                active.runId === undefined ||
-                existing.items.filter((item) => item.step === active.step).length !== 1 ||
-                !existing.items.some(
-                  (item) => item.step === active.step && item.runId === active.runId,
-                )
-              )
-                return yield* fail("reconcile invocation");
-              return yield* settleAccepted(existing, 1);
-            }
-            if (
-              (existing.status !== "running" && existing.status !== "queued") ||
-              existing.active?.phase !== "dispatching"
-            )
-              return yield* fail(
-                existing.status === "unresolved"
-                  ? "invocation unresolved"
-                  : "invocation has no live owner",
-              );
-          }
-          if (existing.status !== "running" && existing.status !== "queued") return existing;
-        }
-        if (existing?.active?.phase === "dispatching") {
-          existing = yield* reconcileDispatching(existing);
-          if (existing.active?.phase === "dispatching") {
-            if (admission !== undefined) return yield* fail("dispatch outcome unresolved");
+          if (
+            existing.active === null &&
+            (existing.status === "completed" ||
+              existing.status === "failed" ||
+              existing.status === "stopped")
+          )
             return existing;
-          }
-        }
-        const previous = existing;
-        const recover = Effect.fn("RoutineService.recover")(function* () {
-          if (previous?.active?.phase === "knowledge" || previous?.active?.phase === "admitting") {
-            const active = previous.active;
+          if (
+            (existing.status === "running" || existing.status === "queued") &&
+            existing.active?.phase === "accepted"
+          ) {
+            const active = existing.active;
+            const key = hashTelemetryId(encodeJson([input.commandId, active.step]));
             if (
-              active.phase === "admitting" ||
-              active.sourceIds === undefined ||
-              active.sourcePosition === undefined ||
-              active.sourceIds[active.sourcePosition] === undefined ||
-              active.knowledgeRunId === undefined
-            ) {
-              const unresolved: RoutineRecord = {
-                ...previous,
-                status: "unresolved",
-                error: "Knowledge admission identity or targets unresolved",
-                updatedAt: DateTime.formatIso(yield* DateTime.now),
-              };
-              if (
-                !(yield* repository
-                  .replace(unresolved, previous.version)
-                  .pipe(Effect.mapError((cause) => fail("save unresolved Knowledge", cause))))
+              !Number.isInteger(existing.startStep) ||
+              existing.startStep < 1 ||
+              !Number.isInteger(existing.totalSteps) ||
+              !Number.isInteger(active.step) ||
+              active.step !== existing.currentStep ||
+              active.step < existing.startStep ||
+              active.step > existing.totalSteps ||
+              active.commandId !== CommandId.make(`routine:${key}`) ||
+              active.messageId !== MessageId.make(`routine:${key}`) ||
+              active.runId === undefined ||
+              existing.items.filter((item) => item.step === active.step).length !== 1 ||
+              !existing.items.some(
+                (item) => item.step === active.step && item.runId === active.runId,
               )
-                return yield* fail("concurrent Knowledge progress");
-              return { ...unresolved, version: previous.version + 1 };
-            }
-            return yield* finishKnowledge(previous);
+            )
+              return yield* fail("reconcile invocation");
+            return yield* settleAccepted(existing, 1);
           }
-          if (previous?.active?.phase === "accepted")
-            return yield* settleAccepted(
-              previous,
-              admission === undefined ? (options?.timeoutMs ?? 30000) : 1,
+          if (
+            (existing.status !== "running" && existing.status !== "queued") ||
+            existing.active?.phase !== "dispatching"
+          )
+            return yield* fail(
+              existing.status === "unresolved"
+                ? "invocation unresolved"
+                : "invocation has no live owner",
             );
-          return previous;
-        });
-        const recovered = yield* recover();
-        if (admission !== undefined && recovered !== null) return recovered;
-        if (
-          recovered !== null &&
-          (recovered.active?.phase === "accepted" ||
-            (recovered.status !== "running" && recovered.status !== "queued"))
-        )
-          return recovered;
-        const unresolved = Effect.fn("RoutineService.unresolved")(function* (
-          record: RoutineRecord,
-        ) {
-          const next: RoutineRecord = {
-            ...record,
-            status: "unresolved",
-            error: "Routine definition unavailable or changed",
-            updatedAt: DateTime.formatIso(yield* DateTime.now),
-          };
-          if (
-            yield* repository
-              .replace(next, record.version)
-              .pipe(Effect.mapError((cause) => fail("save unresolved progress", cause)))
-          )
-            return { ...next, version: record.version + 1 };
-          const latest = yield* repository
-            .get(record.invocationId)
-            .pipe(Effect.mapError((cause) => fail("reload progress", cause)));
-          if (
-            latest === null ||
-            latest.version !== record.version + 1 ||
-            !latest.stopRequested ||
-            record.stopRequested ||
-            encodeJson({
-              ...latest,
-              version: record.version,
-              stopRequested: false,
-              updatedAt: record.updatedAt,
-            }) !== encodeJson(record)
-          )
-            return yield* fail("concurrent progress");
-          const stopped: RoutineRecord = {
-            ...latest,
-            status: "stopped",
-            updatedAt: next.updatedAt,
-          };
-          if (
-            !(yield* repository
-              .replace(stopped, latest.version)
-              .pipe(Effect.mapError((cause) => fail("save stopped progress", cause))))
-          )
-            return yield* fail("concurrent progress");
-          return { ...stopped, version: latest.version + 1 };
-        });
-        if (recovered?.stopRequested) return recovered;
+          const reconciled = yield* reconcileDispatching(existing);
+          if (reconciled.active?.phase === "dispatching")
+            return yield* fail("dispatch outcome unresolved");
+          if (reconciled.active?.phase === "accepted") return yield* settleAccepted(reconciled, 1);
+          return reconciled;
+        }
         const resolvedResult = yield* Effect.result(
           named
             .resolveProfile({
@@ -795,14 +690,7 @@ const make = Effect.gen(function* () {
             })
             .pipe(Effect.mapError((cause) => fail("resolve profile", cause))),
         );
-        if (resolvedResult._tag === "Failure") {
-          if (
-            recovered !== null &&
-            (recovered.active === null || recovered.active.phase === "knowledge")
-          )
-            return yield* unresolved(recovered);
-          return yield* resolvedResult.failure;
-        }
+        if (resolvedResult._tag === "Failure") return yield* resolvedResult.failure;
         const resolved = resolvedResult.success;
         if (encodeJson(association.origin) !== encodeJson(resolved.definition.origin))
           return yield* fail("validate association origin");
@@ -811,22 +699,15 @@ const make = Effect.gen(function* () {
             .loadRoutine({ ...resolved.catalogInputs, agent: resolved.definition, commandName })
             .pipe(Effect.mapError((cause) => fail("load definition", cause))),
         );
-        if (definitionResult._tag === "Failure") {
-          if (
-            recovered !== null &&
-            (recovered.active === null || recovered.active.phase === "knowledge")
-          )
-            return yield* unresolved(recovered);
-          return yield* definitionResult.failure;
-        }
+        if (definitionResult._tag === "Failure") return yield* definitionResult.failure;
         const definition = definitionResult.success;
         const startStep = input.startStep ?? 1;
         if (!Number.isInteger(startStep) || startStep < 1 || startStep > definition.items.length)
           return yield* fail("validate start step");
         const executable = definition.items.slice(startStep - 1);
         const mixed = executable.some((item) => item.type === "reingest");
-        if (existing === null && mixed) {
-          if (admission === undefined || options?.verifyKnowledgeCaller === undefined)
+        if (mixed) {
+          if (options?.verifyKnowledgeCaller === undefined)
             return yield* fail("authorize Knowledge admission");
           yield* options.verifyKnowledgeCaller;
         }
@@ -835,18 +716,7 @@ const make = Effect.gen(function* () {
               .realPath(resolved.catalogInputs.workspaceRoot)
               .pipe(Effect.mapError((cause) => fail("resolve project root", cause)))
           : undefined;
-        if (
-          recovered !== null &&
-          (recovered.active === null || recovered.active.phase === "knowledge") &&
-          recovered.definitionFingerprint !== routineDefinitionFingerprint(definition)
-        )
-          return yield* unresolved(recovered);
-        const intentKey =
-          existing?.intentKey ??
-          ((!mixed || (admission !== undefined && options?.verifyKnowledgeCaller !== undefined)) &&
-          canonicalKey !== null
-            ? canonicalKey
-            : legacyIntentKey);
+        const intentKey = canonicalKey;
         const fingerprint = routineDefinitionFingerprint(definition);
         const now = DateTime.formatIso(yield* DateTime.now);
         const initial: RoutineRecord = {
@@ -941,19 +811,15 @@ const make = Effect.gen(function* () {
             return yield* fail("concurrent progress");
           return { ...merged, version: latest.version + 1 };
         });
-        if (admission !== undefined && !created.created)
-          return yield* fail("invocation has no live owner");
-        if (created.created && admission !== undefined) {
-          record =
-            (yield* repository
-              .get(invocationId)
-              .pipe(Effect.mapError((cause) => fail("reload progress", cause)))) ?? record;
-          yield* Deferred.succeed(admission, record);
-        }
+        if (!created.created) return yield* fail("invocation has no live owner");
+        record =
+          (yield* repository
+            .get(invocationId)
+            .pipe(Effect.mapError((cause) => fail("reload progress", cause)))) ?? record;
+        yield* Deferred.succeed(admission, record);
         if (record.status !== "running" && record.status !== "queued") return record;
         if (record.definitionFingerprint !== fingerprint)
           return yield* fail("reconcile invocation");
-        if (existing !== null || !created.created) return record;
         for (let index = record.currentStep - 1; index < definition.items.length; index++) {
           if (record.stopRequested) return record;
           const item = definition.items[index];

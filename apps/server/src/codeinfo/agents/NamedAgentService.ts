@@ -55,9 +55,9 @@ export interface NamedAgentLaunchOptions {
 export class NamedAgentService extends Context.Service<
   NamedAgentService,
   {
-    readonly catalog: (input: {
-      readonly projectId: ProjectId;
-    }) => Effect.Effect<Agents.AgentCatalog, NamedAgentError>;
+    readonly catalog: (
+      input: Agents.AgentCatalogInput,
+    ) => Effect.Effect<Agents.AgentCatalog, NamedAgentError>;
     readonly resolveProfile: (input: {
       readonly projectId: ProjectId;
       readonly profileName: string;
@@ -162,20 +162,43 @@ const make = Effect.gen(function* () {
     return { catalogInputs, definition };
   });
   const catalog: NamedAgentService["Service"]["catalog"] = Effect.fn("NamedAgentService.catalog")(
-    function* ({ projectId }) {
+    function* ({ projectId, threadId }) {
+      const association =
+        threadId === undefined
+          ? null
+          : yield* threads.getProjectThreadRecords({ projectId, threadId }, []).pipe(
+              Effect.mapError((cause) =>
+                error("catalog", "could not verify thread in project", cause),
+              ),
+              Effect.flatMap(() =>
+                repository
+                  .getAssociation(threadId)
+                  .pipe(
+                    Effect.mapError((cause) =>
+                      error("catalog", "could not read association", cause),
+                    ),
+                  ),
+              ),
+            );
       const { catalogInputs } = yield* inputsFor(projectId);
       const summaries = yield* definitions
         .list(catalogInputs)
         .pipe(Effect.mapError((cause) => error("catalog", cause.reason, cause)));
-      const agents = yield* Effect.forEach(summaries, (summary) =>
+      const entries: ReadonlyArray<Definitions.AgentSummary> =
+        association !== null &&
+        !summaries.some((summary) => summary.name === association.profileName)
+          ? [...summaries, { name: association.profileName, origin: association.origin }]
+          : summaries;
+      const agents = yield* Effect.forEach(entries, (summary) =>
         Effect.gen(function* () {
-          if (summary.disabledReason !== undefined)
+          const bound = association?.profileName === summary.name ? association : null;
+          if (bound === null && summary.disabledReason !== undefined)
             return { name: summary.name, disabledReason: summary.disabledReason, routines: [] };
           const resolved = yield* Effect.result(
             definitions.resolve({
               ...catalogInputs,
               name: summary.name,
-              origin: summary.origin,
+              origin: bound?.origin ?? summary.origin,
             }),
           );
           if (resolved._tag === "Failure")
@@ -191,7 +214,9 @@ const make = Effect.gen(function* () {
           const routines = listed._tag === "Success" ? listed.success : [];
           return {
             name: summary.name,
-            ...(summary.description === undefined ? {} : { description: summary.description }),
+            ...(resolved.success.description === undefined
+              ? {}
+              : { description: resolved.success.description }),
             routines: routines.map((routine) => ({
               name: routine.commandName,
               ...(routine.description === undefined ? {} : { description: routine.description }),

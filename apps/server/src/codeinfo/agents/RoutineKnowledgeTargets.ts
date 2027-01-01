@@ -84,7 +84,9 @@ export const resolveRoutineKnowledgeTargets = Effect.fn("Routine.resolveKnowledg
         });
         continue;
       }
-      return yield* new RoutineKnowledgeTargetError({ reason: "source_unavailable" });
+      warnings.push({
+        message: "Plan scope skipped an unavailable or unindexed repository.",
+      });
     }
     return { sourceIds, warnings };
   },

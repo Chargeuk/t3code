@@ -75,7 +75,10 @@ export function AgentRoutines(props: {
     open
       ? agentsEnvironment.agentCatalog({
           environmentId: props.environmentId,
-          input: { projectId: props.projectId },
+          input: {
+            projectId: props.projectId,
+            ...(props.threadId === null ? {} : { threadId: props.threadId }),
+          },
         })
       : null,
   );
