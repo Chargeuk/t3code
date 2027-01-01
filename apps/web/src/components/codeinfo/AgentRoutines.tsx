@@ -1,6 +1,9 @@
 import { useAtomValue } from "@effect/atom-react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
-import { routineKnowledgeWarning } from "@t3tools/client-runtime/state/codeinfo/agents";
+import {
+  routineDiagnosticOperation,
+  routineKnowledgeWarning,
+} from "@t3tools/client-runtime/state/codeinfo/agents";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import {
   CommandId,
@@ -299,6 +302,11 @@ export function AgentRoutines(props: {
                 {invocation.profileName} / {invocation.commandName}
               </strong>{" "}
               · {statusLabel(invocation.status)}
+              {invocation.diagnostic ? (
+                <p>
+                  {gt`Step ${{ step: invocation.diagnostic.step }}: ${{ operation: messages(routineDiagnosticOperation(invocation.diagnostic.operation)) }}`}
+                </p>
+              ) : null}
               {invocation.status === "queued" || invocation.status === "running" ? (
                 <Button
                   size="xs"

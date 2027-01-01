@@ -14263,5 +14263,15 @@
   "c234091865d25690": "Przekazanie zakresu planu jest nieprawidłowe; użyte zostanie tylko repozytorium robocze.",
   "eb1e757b2ceda2bd": "W zakresie planu pominięto nieprawidłową ścieżkę repozytorium.",
   "582c171117fd791a": "W zakresie planu pominięto niedostępne lub niezindeksowane repozytorium.",
-  "dba70da63bffcb52": "W zakresie planu pominięto zduplikowane repozytorium."
+  "dba70da63bffcb52": "W zakresie planu pominięto zduplikowane repozytorium.",
+  "2d235fc070d50565": "Autoryzacja przyjęcia Knowledge",
+  "44b0e5ed8a81c775": "Pochodzenie przyjęcia Knowledge",
+  "4c3de5ace37bd7b1": ["Krok ", ["step"], ": ", ["operation"]],
+  "592e9e885c9ec118": "Oczekiwanie na wiadomość",
+  "61f306640afa55c0": "Ustalanie celów Knowledge",
+  "99cc0fca56e2efca": "Definicja Routine",
+  "ba0233bfb097e01d": "Przyjęcie Knowledge",
+  "c37824d963c45efa": "Przygotowanie wiadomości",
+  "d2ffcc5081dcf461": "Własność wiadomości",
+  "e055e0b80df42da8": "Wysłanie wiadomości"
 }

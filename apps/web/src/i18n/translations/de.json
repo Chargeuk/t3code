@@ -13640,5 +13640,15 @@
   "c234091865d25690": "Die Übergabe des Planumfangs ist ungültig; es wird nur das Arbeitsrepository verwendet.",
   "eb1e757b2ceda2bd": "Der Planumfang hat einen ungültigen Repository-Pfad übersprungen.",
   "582c171117fd791a": "Der Planumfang hat ein nicht verfügbares oder nicht indiziertes Repository übersprungen.",
-  "dba70da63bffcb52": "Der Planumfang hat ein doppeltes Repository übersprungen."
+  "dba70da63bffcb52": "Der Planumfang hat ein doppeltes Repository übersprungen.",
+  "2d235fc070d50565": "Autorisierung der Knowledge-Aufnahme",
+  "44b0e5ed8a81c775": "Herkunft der Knowledge-Aufnahme",
+  "4c3de5ace37bd7b1": ["Schritt ", ["step"], ": ", ["operation"]],
+  "592e9e885c9ec118": "Warten auf die Nachricht",
+  "61f306640afa55c0": "Ermittlung der Knowledge-Ziele",
+  "99cc0fca56e2efca": "Routine-Definition",
+  "ba0233bfb097e01d": "Knowledge-Aufnahme",
+  "c37824d963c45efa": "Nachrichtenvorbereitung",
+  "d2ffcc5081dcf461": "Nachrichtenzuordnung",
+  "e055e0b80df42da8": "Nachrichtenversand"
 }

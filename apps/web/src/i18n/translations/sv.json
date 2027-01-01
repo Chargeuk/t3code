@@ -13126,5 +13126,15 @@
   "c234091865d25690": "Överlämningen av planens omfattning är ogiltig; endast arbetsrepositoriet används.",
   "eb1e757b2ceda2bd": "Planens omfattning hoppade över en ogiltig sökväg till ett repository.",
   "582c171117fd791a": "Planens omfattning hoppade över ett otillgängligt eller oindexerat repository.",
-  "dba70da63bffcb52": "Planens omfattning hoppade över ett duplicerat repository."
+  "dba70da63bffcb52": "Planens omfattning hoppade över ett duplicerat repository.",
+  "2d235fc070d50565": "Behörighet för Knowledge-inläsning",
+  "44b0e5ed8a81c775": "Ursprung för Knowledge-inläsning",
+  "4c3de5ace37bd7b1": ["Steg ", ["step"], ": ", ["operation"]],
+  "592e9e885c9ec118": "Väntar på meddelandet",
+  "61f306640afa55c0": "Fastställande av Knowledge-mål",
+  "99cc0fca56e2efca": "Routine-definition",
+  "ba0233bfb097e01d": "Knowledge-inläsning",
+  "c37824d963c45efa": "Förberedelse av meddelande",
+  "d2ffcc5081dcf461": "Ägarskap för meddelande",
+  "e055e0b80df42da8": "Skicka meddelande"
 }

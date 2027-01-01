@@ -451,7 +451,18 @@ const make = Effect.gen(function* () {
       const seen = new Set<string>();
       for (const origin of origins(input)) {
         const root = catalogRoot(origin);
-        const entries = yield* fs.readDirectoryEntries(root).pipe(Effect.orElseSucceed(() => []));
+        const entries = yield* fs.readDirectoryEntries(root).pipe(
+          Effect.catch((cause) =>
+            Effect.gen(function* () {
+              if (cause.reason._tag !== "NotFound")
+                yield* Effect.logWarning("Agent catalog enumeration failed", {
+                  origin: origin.kind,
+                  cause: failure("list profiles", origin.kind, "unreadable catalog", cause),
+                });
+              return [];
+            }),
+          ),
+        );
         for (const item of [...entries].sort((a, b) => a.name.localeCompare(b.name))) {
           const name = item.name;
           if (item.type !== "Directory" && item.type !== "SymbolicLink" && item.type !== "Unknown")
@@ -563,14 +574,24 @@ const make = Effect.gen(function* () {
           const entries = yield* fs
             .readDirectoryEntries(resolved)
             .pipe(
-              Effect.mapError((cause) =>
-                failure("list routines", input.agent.name, "unreadable directory", cause),
+              Effect.catch((cause) =>
+                cause.reason._tag === "NotFound"
+                  ? Effect.succeed([])
+                  : Effect.fail(
+                      failure("list routines", input.agent.name, "unreadable directory", cause),
+                    ),
               ),
             );
           return entries;
         }),
       );
-      if (candidate._tag === "Failure") continue;
+      if (candidate._tag === "Failure") {
+        yield* Effect.logWarning("Routine catalog enumeration failed", {
+          origin: origin.kind,
+          cause: candidate.failure,
+        });
+        continue;
+      }
       const entries = candidate.success;
       for (const entry of entries) {
         if (!entry.name.endsWith(".json")) continue;

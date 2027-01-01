@@ -93,6 +93,22 @@ export const RoutineProgress = Schema.Struct({
   status: RoutineStatus,
   totalSteps: PositiveInt,
   currentStep: Schema.NullOr(PositiveInt),
+  diagnostic: Schema.optionalKey(
+    Schema.Struct({
+      step: PositiveInt,
+      operation: Schema.Literals([
+        "message_preparation",
+        "message_dispatch",
+        "message_ownership",
+        "message_wait",
+        "definition",
+        "knowledge_targets",
+        "knowledge_authorization",
+        "knowledge_admission",
+        "knowledge_provenance",
+      ]),
+    }),
+  ),
   items: Schema.Array(
     Schema.Struct({
       step: PositiveInt,

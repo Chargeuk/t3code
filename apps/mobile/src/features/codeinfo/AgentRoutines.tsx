@@ -1,5 +1,8 @@
 import { useAtomValue } from "@effect/atom-react";
-import { routineKnowledgeWarning } from "@t3tools/client-runtime/state/codeinfo/agents";
+import {
+  routineDiagnosticOperation,
+  routineKnowledgeWarning,
+} from "@t3tools/client-runtime/state/codeinfo/agents";
 import {
   CommandId,
   PositiveInt,
@@ -349,6 +352,11 @@ export function AgentRoutinesPanel({
                 {run.profileName} / {run.commandName}
               </Text>
               <Text>{statuses[run.status]}</Text>
+              {run.diagnostic ? (
+                <Text>
+                  {gt`Step ${{ step: run.diagnostic.step }}: ${{ operation: m(routineDiagnosticOperation(run.diagnostic.operation)) }}`}
+                </Text>
+              ) : null}
               {run.currentStep !== null ? (
                 <Text>{gt`Step ${{ step: run.currentStep }} of ${{ total: run.totalSteps }}`}</Text>
               ) : null}

@@ -1,4 +1,5 @@
 import { CommandId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { RoutineProgress } from "@t3tools/contracts/codeinfo/agents";
 import { WS_METHODS } from "@t3tools/contracts/rpc";
 import type * as Atom from "effect/reactivity/Atom";
 import { msg } from "gt-i18n";
@@ -78,5 +79,30 @@ export function routineKnowledgeWarning(warning: string) {
       return msg("Plan scope skipped a duplicate repository.");
     default:
       return msg("Warning");
+  }
+}
+
+export function routineDiagnosticOperation(
+  operation: NonNullable<RoutineProgress["diagnostic"]>["operation"],
+) {
+  switch (operation) {
+    case "message_preparation":
+      return msg("Message preparation");
+    case "message_dispatch":
+      return msg("Message dispatch");
+    case "message_ownership":
+      return msg("Message ownership");
+    case "message_wait":
+      return msg("Waiting for the message");
+    case "definition":
+      return msg("Routine definition");
+    case "knowledge_targets":
+      return msg("Knowledge target resolution");
+    case "knowledge_authorization":
+      return msg("Knowledge admission authorization");
+    case "knowledge_admission":
+      return msg("Knowledge admission");
+    case "knowledge_provenance":
+      return msg("Knowledge admission provenance");
   }
 }

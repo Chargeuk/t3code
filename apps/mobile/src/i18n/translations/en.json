@@ -8041,7 +8041,6 @@
   "31d5c6b21dd12908": "Could not load Routine history.",
   "20813aa74c8145ce": "Loading Routines…",
   "e5f8696cc89252c1": "No Routines in this thread.",
-  "89c0c63d1087509d": ["Step ", ["step"]],
   "8893d06d0ccba023": "Stop Routine",
   "63eab01c75488b35": "Could not stop Routine",
   "36428b233662277c": "This Routine is no longer running.",
@@ -8064,5 +8063,15 @@
   "c234091865d25690": "Plan scope handoff is invalid; using the working repository only.",
   "eb1e757b2ceda2bd": "Plan scope skipped an invalid repository path.",
   "582c171117fd791a": "Plan scope skipped an unavailable or unindexed repository.",
-  "dba70da63bffcb52": "Plan scope skipped a duplicate repository."
+  "dba70da63bffcb52": "Plan scope skipped a duplicate repository.",
+  "2d235fc070d50565": "Knowledge admission authorization",
+  "44b0e5ed8a81c775": "Knowledge admission provenance",
+  "4c3de5ace37bd7b1": ["Step ", ["step"], ": ", ["operation"]],
+  "592e9e885c9ec118": "Waiting for the message",
+  "61f306640afa55c0": "Knowledge target resolution",
+  "99cc0fca56e2efca": "Routine definition",
+  "ba0233bfb097e01d": "Knowledge admission",
+  "c37824d963c45efa": "Message preparation",
+  "d2ffcc5081dcf461": "Message ownership",
+  "e055e0b80df42da8": "Message dispatch"
 }

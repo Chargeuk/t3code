@@ -13445,5 +13445,15 @@
   "c234091865d25690": "La transmission du périmètre du plan est invalide ; seul le dépôt de travail sera utilisé.",
   "eb1e757b2ceda2bd": "Le périmètre du plan a ignoré un chemin de dépôt invalide.",
   "582c171117fd791a": "Le périmètre du plan a ignoré un dépôt indisponible ou non indexé.",
-  "dba70da63bffcb52": "Le périmètre du plan a ignoré un dépôt en double."
+  "dba70da63bffcb52": "Le périmètre du plan a ignoré un dépôt en double.",
+  "2d235fc070d50565": "Autorisation d’admission Knowledge",
+  "44b0e5ed8a81c775": "Provenance de l’admission Knowledge",
+  "4c3de5ace37bd7b1": ["Étape ", ["step"], ": ", ["operation"]],
+  "592e9e885c9ec118": "Attente du message",
+  "61f306640afa55c0": "Résolution des cibles Knowledge",
+  "99cc0fca56e2efca": "Définition de la Routine",
+  "ba0233bfb097e01d": "Admission Knowledge",
+  "c37824d963c45efa": "Préparation du message",
+  "d2ffcc5081dcf461": "Attribution du message",
+  "e055e0b80df42da8": "Envoi du message"
 }

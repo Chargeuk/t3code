@@ -13392,5 +13392,15 @@
   "c234091865d25690": "La transferencia del alcance del plan no es válida; solo se usará el repositorio de trabajo.",
   "eb1e757b2ceda2bd": "El alcance del plan omitió una ruta de repositorio no válida.",
   "582c171117fd791a": "El alcance del plan omitió un repositorio no disponible o sin indexar.",
-  "dba70da63bffcb52": "El alcance del plan omitió un repositorio duplicado."
+  "dba70da63bffcb52": "El alcance del plan omitió un repositorio duplicado.",
+  "2d235fc070d50565": "Autorización de admisión de Knowledge",
+  "44b0e5ed8a81c775": "Procedencia de admisión de Knowledge",
+  "4c3de5ace37bd7b1": ["Paso ", ["step"], ": ", ["operation"]],
+  "592e9e885c9ec118": "Esperando el mensaje",
+  "61f306640afa55c0": "Resolución de destinos de Knowledge",
+  "99cc0fca56e2efca": "Definición de la Routine",
+  "ba0233bfb097e01d": "Admisión de Knowledge",
+  "c37824d963c45efa": "Preparación del mensaje",
+  "d2ffcc5081dcf461": "Asignación del mensaje",
+  "e055e0b80df42da8": "Envío del mensaje"
 }

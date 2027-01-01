@@ -2,6 +2,7 @@ import { useAtomValue } from "@effect/atom-react";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import {
   createFreshAgentLaunch,
+  routineDiagnosticOperation,
   routineKnowledgeWarning,
 } from "@t3tools/client-runtime/state/codeinfo/agents";
 import {
@@ -376,6 +377,13 @@ function RoutineHistory({
             <Text color={theme.secondary}>
               {m(statusLabels[invocation.status])} · {invocation.invocationId}
             </Text>
+            {invocation.diagnostic ? (
+              <Text color={theme.secondary}>
+                {m(
+                  msg`Step ${{ step: invocation.diagnostic.step }}: ${{ operation: m(routineDiagnosticOperation(invocation.diagnostic.operation)) }}`,
+                )}
+              </Text>
+            ) : null}
             {invocation.currentStep !== null ? (
               <Text color={theme.secondary}>
                 {m(

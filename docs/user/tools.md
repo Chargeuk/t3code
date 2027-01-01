@@ -159,4 +159,15 @@ catalog.
 
 Routine definition files are JSON with a nonempty `Description` and a nonempty `items` array. Items use a
 strict shape: a user message with `content` or `markdownFile`, or a re-ingest target of `sourceId`,
-`working`, or `plan_scope`. From a thread already associated with the profile, you can run ordered message-only Routines or re-ingest the working project when it has an eligible indexed source and you have the required project, operation, and filesystem-read permissions. You can optionally start at a one-based step, then review history or stop the Routine. `sourceId` and `plan_scope` definitions are supported, but their execution is not available through this route. An interrupted Routine does not yet start its remaining items automatically after a server restart, and fresh-thread Routines are unavailable. You can start an empty named Agent thread or continue a thread already bound to that profile. Starting with an initial message and delegating to a named Agent are currently unavailable, including over linked environments.
+`working`, or `plan_scope`. From a thread already associated with the profile, you can run ordered
+Routines when you have the required project, operation, and filesystem-read permissions. Re-ingest can
+target the working project with `working`, or use `sourceId` when it matches that project's eligible
+indexed source. `plan_scope` uses the working project; if its optional plan handoff is missing or
+invalid, it continues with that project and reports a warning. Additional repository targets are not
+available. You can optionally start at a one-based step; earlier items are skipped and the remaining
+items still require their usual permissions. Review Routine history or stop a running Routine from the
+associated thread. After a server restart, T3 can reconcile work it already recorded as accepted, but
+does not start fresh Routine dispatches from where they left off. Fresh-thread Routines are unavailable.
+You can start an empty named Agent thread or continue a thread already bound to that profile. Starting
+with an initial message and delegating to a named Agent are currently unavailable, including over
+linked environments.

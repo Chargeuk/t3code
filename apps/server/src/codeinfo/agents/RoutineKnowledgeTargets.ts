@@ -1,5 +1,5 @@
-import * as Knowledge from "@t3tools/contracts/knowledge";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
@@ -16,7 +16,10 @@ const decodeEntry = Schema.decodeUnknownOption(Schema.Struct({ path: Schema.Stri
 
 export class RoutineKnowledgeTargetError extends Schema.TaggedError<RoutineKnowledgeTargetError>()(
   "RoutineKnowledgeTargetError",
-  { reason: Schema.Literals(["source_not_ingested", "source_unavailable"]) },
+  {
+    reason: Schema.Literals(["source_not_ingested", "source_unavailable"]),
+    cause: Schema.optional(Schema.Defect()),
+  },
 ) {
   override get message(): string {
     return this.reason === "source_not_ingested"
@@ -28,22 +31,21 @@ export class RoutineKnowledgeTargetError extends Schema.TaggedError<RoutineKnowl
 export const resolveRoutineKnowledgeTargets = Effect.fn("Routine.resolveKnowledgeTargets")(
   function* (item: Extract<RoutineItem, { type: "reingest" }>, workingRoot: string) {
     const knowledge = yield* RepositoryKnowledge.RepositoryKnowledge;
-    const selected = yield* knowledge.resolve(
-      "sourceId" in item
-        ? { sourceId: Knowledge.KnowledgeSourceId.make(item.sourceId) }
-        : { root: workingRoot },
-    );
+    const fs = yield* FileSystem.FileSystem;
+    const root = yield* fs
+      .realPath(workingRoot)
+      .pipe(
+        Effect.mapError(
+          (cause) => new RoutineKnowledgeTargetError({ reason: "source_unavailable", cause }),
+        ),
+      );
+    const selected = yield* knowledge.resolve({ root });
+    if (selected.root !== root)
+      return yield* new RoutineKnowledgeTargetError({ reason: "source_unavailable" });
     if (!selected.source || selected.source.indexedAt === null)
       return yield* new RoutineKnowledgeTargetError({ reason: "source_not_ingested" });
-    // ID lookup does not validate that the original root is still canonical and available.
-    if ("sourceId" in item) {
-      const canonical = yield* knowledge.resolve({ root: selected.root });
-      if (
-        canonical.root !== selected.root ||
-        canonical.source?.sourceId !== selected.source.sourceId
-      )
-        return yield* new RoutineKnowledgeTargetError({ reason: "source_unavailable" });
-    }
+    if ("sourceId" in item && item.sourceId !== selected.source.sourceId)
+      return yield* new RoutineKnowledgeTargetError({ reason: "source_unavailable" });
     const sourceIds = [selected.source.sourceId];
     const warnings: Array<{ message: string }> = [];
     if (!("target" in item) || item.target !== "plan_scope") return { sourceIds, warnings };
@@ -76,24 +78,13 @@ export const resolveRoutineKnowledgeTargets = Effect.fn("Routine.resolveKnowledg
         });
         continue;
       }
-      const resolved = yield* Effect.result(knowledge.resolve({ root: entry.value.path.trim() }));
-      if (
-        resolved._tag === "Failure" ||
-        !resolved.success.source ||
-        resolved.success.source.indexedAt === null
-      ) {
-        warnings.push({
-          message: "Plan scope skipped an unavailable or unindexed repository.",
-        });
-        continue;
-      }
-      if (sourceIds.includes(resolved.success.source.sourceId)) {
+      if (path.resolve(entry.value.path.trim()) === path.resolve(workingRoot)) {
         warnings.push({
           message: "Plan scope skipped a duplicate repository.",
         });
         continue;
       }
-      sourceIds.push(resolved.success.source.sourceId);
+      return yield* new RoutineKnowledgeTargetError({ reason: "source_unavailable" });
     }
     return { sourceIds, warnings };
   },

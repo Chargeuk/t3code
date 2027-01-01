@@ -8497,7 +8497,6 @@
   "31d5c6b21dd12908": "Não foi possível carregar o histórico de rotinas.",
   "20813aa74c8145ce": "Carregando rotinas…",
   "e5f8696cc89252c1": "Não há rotinas nesta conversa.",
-  "89c0c63d1087509d": ["Etapa ", ["step"]],
   "8893d06d0ccba023": "Parar rotina",
   "63eab01c75488b35": "Não foi possível parar a rotina",
   "36428b233662277c": "Esta rotina não está mais em execução.",
@@ -8520,5 +8519,15 @@
   "c234091865d25690": "A transferência do escopo do plano é inválida; apenas o repositório de trabalho será usado.",
   "eb1e757b2ceda2bd": "O escopo do plano ignorou um caminho de repositório inválido.",
   "582c171117fd791a": "O escopo do plano ignorou um repositório indisponível ou não indexado.",
-  "dba70da63bffcb52": "O escopo do plano ignorou um repositório duplicado."
+  "dba70da63bffcb52": "O escopo do plano ignorou um repositório duplicado.",
+  "2d235fc070d50565": "Autorização de admissão do Knowledge",
+  "44b0e5ed8a81c775": "Origem da admissão do Knowledge",
+  "4c3de5ace37bd7b1": ["Etapa ", ["step"], ": ", ["operation"]],
+  "592e9e885c9ec118": "Aguardando a mensagem",
+  "61f306640afa55c0": "Resolução dos destinos do Knowledge",
+  "99cc0fca56e2efca": "Definição da Routine",
+  "ba0233bfb097e01d": "Admissão do Knowledge",
+  "c37824d963c45efa": "Preparação da mensagem",
+  "d2ffcc5081dcf461": "Propriedade da mensagem",
+  "e055e0b80df42da8": "Envio da mensagem"
 }
