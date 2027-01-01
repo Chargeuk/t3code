@@ -1174,6 +1174,31 @@ const make = Effect.gen(function* () {
           const prepared = preparedResult?.success;
           if (prepared?.kind === "skip") {
             if (hadActive) return yield* fail("reconcile active item");
+            if (step === record.totalSteps) {
+              return yield* controlLocks.withLock(
+                input.commandId,
+                Effect.gen(function* () {
+                  const latest = yield* repository
+                    .get(invocationId)
+                    .pipe(Effect.mapError((cause) => fail("reload progress", cause)));
+                  if (latest === null) return yield* fail("reload progress");
+                  if (latest.status === "stopped" && latest.stopRequested) return latest;
+                  if (encodeJson(latest) !== encodeJson(record))
+                    return yield* fail("concurrent progress");
+                  return yield* save({
+                    ...record,
+                    currentStep: step + 1,
+                    status: "completed",
+                    items: record.items.map((value) =>
+                      value.step === step
+                        ? { ...value, status: "skipped", outcome: "skipped" }
+                        : value,
+                    ),
+                    updatedAt: DateTime.formatIso(yield* DateTime.now),
+                  });
+                }),
+              );
+            }
             record = yield* save({
               ...record,
               currentStep: step + 1,
@@ -1706,6 +1731,21 @@ const make = Effect.gen(function* () {
             active.runId === undefined ||
             active.commandId === undefined ||
             active.messageId === undefined
+          )
+            return { applied: true };
+          const itemKey = hashTelemetryId(encodeJson([commandId, active.step]));
+          if (
+            !Number.isInteger(current.startStep) ||
+            current.startStep < 1 ||
+            !Number.isInteger(current.totalSteps) ||
+            !Number.isInteger(active.step) ||
+            active.step !== current.currentStep ||
+            active.step < current.startStep ||
+            active.step > current.totalSteps ||
+            active.commandId !== CommandId.make(`routine:${itemKey}`) ||
+            active.messageId !== MessageId.make(`routine:${itemKey}`) ||
+            current.items.filter((item) => item.step === active.step).length !== 1 ||
+            !current.items.some((item) => item.step === active.step && item.runId === active.runId)
           )
             return { applied: true };
           const receipt = yield* receipts
