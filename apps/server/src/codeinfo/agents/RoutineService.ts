@@ -133,10 +133,16 @@ export class RoutineService extends Context.Service<
       input: Agents.AgentLaunchInput,
       options?: {
         readonly waitMode?: "terminal" | "delegated";
-        readonly timeoutMs?: number;
         readonly verifyKnowledgeCaller?: Effect.Effect<void, RoutineExecutionError>;
       },
     ) => Effect.Effect<Agents.AgentLaunchResult, RoutineExecutionError>;
+    readonly continueExistingText: (
+      input: Agents.RoutineStopInput,
+      verifyCaller: Effect.Effect<void, RoutineExecutionError>,
+    ) => Effect.Effect<
+      { readonly invocationId: Agents.RoutineInvocationId },
+      RoutineExecutionError
+    >;
     readonly reconcileAccepted: (
       invocationId: Agents.RoutineInvocationId,
     ) => Effect.Effect<void, RoutineExecutionError>;
@@ -604,13 +610,16 @@ const make = Effect.gen(function* () {
     options:
       | {
           readonly waitMode?: "terminal" | "delegated";
-          readonly timeoutMs?: number;
           readonly verifyKnowledgeCaller?: Effect.Effect<void, RoutineExecutionError>;
         }
       | undefined,
     admission: Deferred.Deferred<RoutineRecord, RoutineExecutionError>,
     admissionOrigin: string,
     recoveryHint?: RoutineRecord,
+    continuation?: {
+      readonly hint: RoutineRecord;
+      readonly verifyCaller: Effect.Effect<void, RoutineExecutionError>;
+    },
   ) {
     return yield* locks.withLock(
       input.commandId,
@@ -690,7 +699,12 @@ const make = Effect.gen(function* () {
               existing.active.runId !== recoveryHint.active.runId))
         )
           return yield* fail("reconcile invocation");
-        if (existing !== null) {
+        if (
+          continuation !== undefined &&
+          (existing === null || encodeJson(existing) !== encodeJson(continuation.hint))
+        )
+          return yield* fail("reconcile continuation");
+        if (existing !== null && continuation === undefined) {
           const matchesIntent =
             existing.intentKey === canonicalKey &&
             existing.intentKey ===
@@ -773,7 +787,7 @@ const make = Effect.gen(function* () {
           yield* Deferred.succeed(admission, verified);
           if (verified.stopRequested)
             yield* stop({ invocationId, projectId: input.projectId, threadId });
-          return yield* observeAccepted(verified, Math.max(1, options?.timeoutMs ?? 30000));
+          return yield* observeAccepted(verified, 30000);
         }
         if (recoveryHint !== undefined) return yield* fail("reconcile invocation");
         const resolvedResult = yield* Effect.result(
@@ -800,7 +814,8 @@ const make = Effect.gen(function* () {
         if (!Number.isInteger(startStep) || startStep < 1 || startStep > definition.items.length)
           return yield* fail("validate start step");
         const executable = definition.items.slice(startStep - 1);
-        const mixed = executable.some((item) => item.type === "reingest");
+        const mixed =
+          continuation === undefined && executable.some((item) => item.type === "reingest");
         if (mixed) {
           if (options?.verifyKnowledgeCaller === undefined)
             return yield* fail("authorize Knowledge admission");
@@ -843,10 +858,124 @@ const make = Effect.gen(function* () {
             outcome: index + 1 < startStep ? ("skipped" as const) : null,
           })),
         };
-        const created = yield* repository
-          .createOrGet(initial)
-          .pipe(Effect.mapError((cause) => fail("create invocation", cause)));
-        let record = created.record;
+        if (continuation !== undefined) {
+          if (
+            existing === null ||
+            existing.status !== "running" ||
+            existing.active !== null ||
+            existing.stopRequested ||
+            existing.error !== null ||
+            existing.waitMode !== waitMode ||
+            existing.intentKey !== canonicalKey ||
+            existing.definitionFingerprint !== fingerprint ||
+            existing.totalSteps !== definition.items.length ||
+            existing.items.length !== existing.totalSteps ||
+            existing.currentStep < existing.startStep ||
+            existing.currentStep > existing.totalSteps ||
+            !Number.isInteger(existing.currentStep) ||
+            definition.items
+              .slice(existing.currentStep - 1)
+              .some((item) => item.type === "reingest")
+          )
+            return yield* fail("validate continuation");
+          for (let index = 0; index < existing.items.length; index++) {
+            const item = existing.items[index];
+            const step = index + 1;
+            if (item === undefined || item.step !== step)
+              return yield* fail("validate continuation prefix");
+            const original = definition.items[index];
+            if (
+              step >= existing.startStep &&
+              step < existing.currentStep &&
+              original?.type === "reingest"
+            ) {
+              const outcomes = item.knowledgeOutcomes;
+              const outcome = outcomes?.[0];
+              const warnings = item.knowledgeWarnings ?? [];
+              if (
+                item.status !== "completed" ||
+                item.runId !== null ||
+                item.resultRunId !== null ||
+                item.knowledgeRunId === null ||
+                outcomes?.length !== 1 ||
+                outcome === undefined ||
+                outcome.runId !== item.knowledgeRunId ||
+                ("sourceId" in original && original.sourceId !== outcome.sourceId) ||
+                (warnings.length > 0 &&
+                  !("target" in original && original.target === "plan_scope")) ||
+                (outcome.outcome !== "success" && outcome.outcome !== "failure") ||
+                item.outcome !==
+                  (outcome.outcome === "failure"
+                    ? "failure"
+                    : warnings.length > 0
+                      ? "warning"
+                      : "success")
+              )
+                return yield* fail("validate continuation prefix");
+              continue;
+            }
+            if (
+              item.knowledgeRunId !== null ||
+              (item.knowledgeOutcomes?.length ?? 0) > 0 ||
+              (item.knowledgeWarnings?.length ?? 0) > 0
+            )
+              return yield* fail("validate continuation prefix");
+            if (step >= existing.currentStep) {
+              if (
+                item.status !== "pending" ||
+                item.outcome !== null ||
+                item.runId !== null ||
+                item.resultRunId !== null
+              )
+                return yield* fail("validate continuation suffix");
+            } else if (item.status === "skipped" && item.outcome === "skipped") {
+              if (item.runId !== null || item.resultRunId !== null)
+                return yield* fail("validate continuation prefix");
+              if (
+                step >= existing.startStep &&
+                (original === undefined ||
+                  original.type !== "message" ||
+                  !("markdownFile" in original))
+              )
+                return yield* fail("validate continuation prefix");
+            } else {
+              if (
+                step < existing.startStep ||
+                item.status !== "completed" ||
+                item.outcome !== "success" ||
+                item.runId === null ||
+                item.resultRunId !== item.runId
+              )
+                return yield* fail("validate continuation prefix");
+              const key = hashTelemetryId(encodeJson([input.commandId, step]));
+              const runId = yield* acceptedRun(
+                CommandId.make(`routine:${key}`),
+                threadId,
+                MessageId.make(`routine:${key}`),
+              );
+              if (runId !== item.runId) return yield* fail("validate continuation prefix");
+              const projection = yield* threads
+                .getProjectThreadRecords({ projectId: input.projectId, threadId }, ["runs"], {
+                  runIds: [runId],
+                })
+                .pipe(Effect.mapError((cause) => fail("validate continuation run", cause)));
+              if (!projection.runs.some((run) => run.id === runId && run.status === "completed"))
+                return yield* fail("validate continuation prefix");
+            }
+          }
+          yield* continuation.verifyCaller;
+        }
+        let record: RoutineRecord;
+        if (continuation !== undefined) {
+          if (existing === null) return yield* fail("validate continuation");
+          record = existing;
+        } else {
+          const created = yield* repository
+            .createOrGet(initial)
+            .pipe(Effect.mapError((cause) => fail("create invocation", cause)));
+          if (!created.created) return yield* fail("invocation has no live owner");
+          record = created.record;
+        }
         if (
           record.threadId !== threadId ||
           record.intentKey !== intentKey ||
@@ -906,17 +1035,32 @@ const make = Effect.gen(function* () {
             return yield* fail("concurrent progress");
           return { ...merged, version: latest.version + 1 };
         });
-        if (!created.created) return yield* fail("invocation has no live owner");
-        record =
-          (yield* repository
-            .get(invocationId)
-            .pipe(Effect.mapError((cause) => fail("reload progress", cause)))) ?? record;
-        yield* Deferred.succeed(admission, record);
+        if (continuation !== undefined) {
+          yield* controlLocks.withLock(
+            input.commandId,
+            Effect.gen(function* () {
+              const latest = yield* repository
+                .get(invocationId)
+                .pipe(Effect.mapError((cause) => fail("reload progress", cause)));
+              if (latest === null || encodeJson(latest) !== encodeJson(record))
+                return yield* fail("reconcile continuation");
+              yield* continuation.verifyCaller;
+              yield* Deferred.succeed(admission, latest);
+            }),
+          );
+        } else {
+          record =
+            (yield* repository
+              .get(invocationId)
+              .pipe(Effect.mapError((cause) => fail("reload progress", cause)))) ?? record;
+          yield* Deferred.succeed(admission, record);
+        }
         if (record.status !== "running" && record.status !== "queued") return record;
         if (record.definitionFingerprint !== fingerprint)
           return yield* fail("reconcile invocation");
         for (let index = record.currentStep - 1; index < definition.items.length; index++) {
           if (record.stopRequested) return record;
+          if (continuation !== undefined) yield* continuation.verifyCaller;
           const item = definition.items[index];
           if (item === undefined) return yield* fail("invalid item");
           if (item.type === "reingest") {
@@ -1239,6 +1383,8 @@ const make = Effect.gen(function* () {
                 encodeJson(currentAssociation.origin) !== encodeJson(record.origin)
               )
                 return yield* fail("validate association");
+              if (record.active === null && continuation !== undefined)
+                yield* continuation.verifyCaller;
               if (record.active === null)
                 record = yield* save({
                   ...record,
@@ -1329,6 +1475,24 @@ const make = Effect.gen(function* () {
                 if (active.preparedMessage === undefined)
                   return yield* fail("missing prepared message");
                 const modelSelection = record.modelSelection ?? input.modelSelection;
+                if (continuation !== undefined) {
+                  const live = yield* Effect.result(continuation.verifyCaller);
+                  if (live._tag === "Failure") {
+                    record = yield* save({
+                      ...record,
+                      active: null,
+                      status: "failed",
+                      error: "Routine continuation authorization failed",
+                      items: record.items.map((value) =>
+                        value.step === step
+                          ? { ...value, status: "failed", outcome: "failure" }
+                          : value,
+                      ),
+                      updatedAt: DateTime.formatIso(yield* DateTime.now),
+                    });
+                    return yield* live.failure;
+                  }
+                }
                 const sentResult = yield* Effect.result(
                   threads.sendToThread({
                     projectId: input.projectId,
@@ -1432,7 +1596,7 @@ const make = Effect.gen(function* () {
           if (record.stopRequested) return record;
           const runId = record.active?.runId;
           if (runId === undefined) return yield* fail("missing accepted run");
-          record = yield* observeAccepted(record, Math.max(1, options?.timeoutMs ?? 30000));
+          record = yield* observeAccepted(record, 30000);
           if (record.status !== "running") return record;
           continue;
         }
@@ -1450,6 +1614,10 @@ const make = Effect.gen(function* () {
     origin: string,
     key: string,
     recoveryHint?: RoutineRecord,
+    continuation?: {
+      readonly hint: RoutineRecord;
+      readonly verifyCaller: Effect.Effect<void, RoutineExecutionError>;
+    },
   ) {
     return yield* admissionLocks
       .withLock(
@@ -1457,7 +1625,7 @@ const make = Effect.gen(function* () {
         Effect.gen(function* () {
           const existing = owners.get(input.commandId);
           if (existing !== undefined) {
-            if (recoveryHint !== undefined) return null;
+            if (recoveryHint !== undefined || continuation !== undefined) return null;
             if (existing.key !== key) return yield* fail("reconcile invocation");
             return existing.admission;
           }
@@ -1465,7 +1633,7 @@ const make = Effect.gen(function* () {
           const owner = { key, admission: deferred };
           owners.set(input.commandId, owner);
           const fiber = yield* Effect.interruptible(
-            run(input, options, deferred, origin, recoveryHint),
+            run(input, options, deferred, origin, recoveryHint, continuation),
           ).pipe(
             Effect.onExit((exit) =>
               Exit.isFailure(exit) && Deferred.isDoneUnsafe(deferred)
@@ -1557,6 +1725,52 @@ const make = Effect.gen(function* () {
     )
       return yield* fail("reconcile invocation");
     return { threadId, invocationId: record.invocationId, runId: null };
+  });
+  const continueExistingText: RoutineService["Service"]["continueExistingText"] = Effect.fn(
+    "RoutineService.continueExistingText",
+  )(function* (input, verifyCaller) {
+    yield* verifyCaller;
+    const hint = yield* repository
+      .get(input.invocationId)
+      .pipe(Effect.mapError((cause) => fail("read invocation", cause)));
+    if (
+      hint === null ||
+      hint.projectId !== input.projectId ||
+      hint.threadId !== input.threadId ||
+      hint.waitMode === undefined
+    )
+      return yield* fail("validate continuation");
+    const launch = yield* decodeAgentLaunchInput({
+      projectId: hint.projectId,
+      threadId: input.threadId,
+      commandId: CommandId.make(input.invocationId),
+      profileName: hint.profileName,
+      commandName: hint.commandName,
+      startStep: hint.startStep,
+      initialMessage: undefined,
+      ...(hint.modelSelection === undefined ? {} : { modelSelection: hint.modelSelection }),
+    }).pipe(Effect.mapError((cause) => fail("validate continuation", cause)));
+    const key = encodeJson([
+      hint.projectId,
+      input.threadId,
+      hint.profileName,
+      hint.origin,
+      hint.commandName,
+      hint.startStep,
+      hint.modelSelection ?? null,
+      hint.waitMode,
+    ]);
+    const admission = yield* startOwner(
+      launch,
+      { waitMode: hint.waitMode },
+      encodeJson(hint.origin),
+      key,
+      undefined,
+      { hint, verifyCaller },
+    );
+    if (admission === null) return yield* fail("invocation has live owner");
+    yield* Deferred.await(admission);
+    return { invocationId: input.invocationId };
   });
   const reconcileAccepted: RoutineService["Service"]["reconcileAccepted"] = Effect.fn(
     "RoutineService.reconcileAccepted",
@@ -1794,7 +2008,7 @@ const make = Effect.gen(function* () {
       );
     },
   );
-  return RoutineService.of({ admitExistingText, reconcileAccepted, stop });
+  return RoutineService.of({ admitExistingText, continueExistingText, reconcileAccepted, stop });
 });
 
 export const layer = Layer.effect(RoutineService, make);

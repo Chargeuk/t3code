@@ -18,7 +18,7 @@ import type {
 } from "@t3tools/contracts/codeinfo/agents";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { T, useGT, useMessages } from "gt-react-native";
-import { useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { Modal, ScrollView, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
@@ -151,6 +151,18 @@ export function AgentRoutinesPanel({
   const [message, setMessage] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [resuming, setResuming] = useState<{ scope: string } | null>(null);
+  const activeScope = useRef<string | null>(null);
+  const resumeBusy = useRef<{ scope: string } | null>(null);
+  const scope = JSON.stringify([environmentId, projectId, threadId]);
+  // Track the mounted scope so a completed request cannot update a different panel.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Synchronize asynchronous request ownership with the mounted scope.
+  useLayoutEffect(() => {
+    activeScope.current = scope;
+    return () => {
+      activeScope.current = null;
+    };
+  }, [scope]);
   const attempt = useRef<{ key: string; commandId: CommandId } | null>(null);
   const catalog = useEnvironmentQuery(
     agentsEnvironment.agentCatalog({ environmentId, input: { projectId, threadId } }),
@@ -160,8 +172,10 @@ export function AgentRoutinesPanel({
   );
   const canLaunch = useAtomValue(agentsEnvironment.agentLaunch.permissionAtom(environmentId));
   const canStop = useAtomValue(agentsEnvironment.routineStop.permissionAtom(environmentId));
+  const canResume = useAtomValue(agentsEnvironment.routineContinue.permissionAtom(environmentId));
   const launch = useAtomCommand(agentsEnvironment.agentLaunch, { reportFailure: false });
   const stop = useAtomCommand(agentsEnvironment.routineStop, { reportFailure: false });
+  const resume = useAtomCommand(agentsEnvironment.routineContinue, { reportFailure: false });
   const statuses: Record<RoutineStatus | RoutineItemStatus, string> = {
     queued: gt`Queued`,
     running: gt`Running`,
@@ -226,6 +240,21 @@ export function AgentRoutinesPanel({
       setSelection(null);
       if (!selection.routine) setMessage("");
     }
+  };
+  const resumeRoutine = async (invocationId: RoutineInvocationId) => {
+    if (busy || resumeBusy.current?.scope === scope || !canResume || activeScope.current !== scope)
+      return;
+    const attempt = { scope };
+    resumeBusy.current = attempt;
+    setResuming(attempt);
+    setError(null);
+    const result = await resume({ environmentId, input: { projectId, threadId, invocationId } });
+    if (resumeBusy.current !== attempt) return;
+    resumeBusy.current = null;
+    if (activeScope.current !== null)
+      setResuming((current) => (current === attempt ? null : current));
+    if (activeScope.current !== scope) return;
+    if (AsyncResult.isFailure(result)) setError(gt`Could not resume Routine.`);
   };
   const stopRoutine = async (invocationId: RoutineInvocationId) => {
     if (busy || !canStop) return;
@@ -393,6 +422,13 @@ export function AgentRoutinesPanel({
                   ))}
                 </View>
               ))}
+              {run.status === "running" ? (
+                <Button
+                  label={gt`Resume`}
+                  disabled={!canResume || busy || resuming?.scope === scope}
+                  onPress={() => void resumeRoutine(run.invocationId)}
+                />
+              ) : null}
               {run.status === "queued" || run.status === "running" ? (
                 <Button
                   label={gt`Stop Routine`}

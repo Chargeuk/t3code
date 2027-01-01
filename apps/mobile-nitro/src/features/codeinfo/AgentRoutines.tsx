@@ -129,7 +129,11 @@ export function AgentRoutinesScreen() {
               onStart={() => {}}
               readOnly
             />
-            <RoutineHistory {...params} validateScope />
+            <RoutineHistory
+              key={JSON.stringify([params.environmentId, params.projectId, params.threadId])}
+              {...params}
+              validateScope
+            />
           </>
         ) : (
           <Text color={theme.secondary}>{m(msg("Thread not found"))}</Text>
@@ -350,11 +354,21 @@ function RoutineHistory({
     agentsEnvironment.routineLive({ environmentId, input: { projectId, threadId } }),
   );
   const canStop = useAtomValue(agentsEnvironment.routineStop.permissionAtom(environmentId));
+  const canResume = useAtomValue(agentsEnvironment.routineContinue.permissionAtom(environmentId));
   const connected =
     useAtomValue(environmentPresentations.connectionPhaseAtom(environmentId)) === "connected";
   const snapshot = AsyncResult.getOrElse(result, () => null);
   const unavailable = result._tag === "Failure" || !connected;
   const [stopping, setStopping] = useState<string | null>(null);
+  const [resuming, setResuming] = useState<string | null>(null);
+  const resumeBusy = useRef(false);
+  const activeScope = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    activeScope.current = JSON.stringify([environmentId, projectId, threadId]);
+    return () => {
+      activeScope.current = null;
+    };
+  }, [environmentId, projectId, threadId]);
   return (
     <ScrollView contentInsetAdjustmentBehavior="never" layout={{ height: 200 }}>
       <ScrollViewContent layout={{ gap: 8, paddingLeft: 12, paddingRight: 12, paddingBottom: 8 }}>
@@ -417,6 +431,53 @@ function RoutineHistory({
                 ))}
               </View>
             ))}
+            {!unavailable && invocation.status === "running" && canResume ? (
+              <Button
+                compact
+                tone="text"
+                label={m(msg("Resume"))}
+                disabled={resuming !== null}
+                onPress={() => {
+                  if (
+                    resumeBusy.current ||
+                    !appAtomRegistry.get(
+                      agentsEnvironment.routineContinue.permissionAtom(environmentId),
+                    )
+                  )
+                    return;
+                  if (validateScope) {
+                    const shell = appAtomRegistry.get(
+                      environmentThreadShells.threadShellAtom({ environmentId, threadId }),
+                    );
+                    if (shell === null || shell.projectId !== projectId || shell.deletedAt !== null)
+                      return;
+                  }
+                  resumeBusy.current = true;
+                  setResuming(invocation.invocationId);
+                  void settlePromise(() =>
+                    runAtomCommand(
+                      appAtomRegistry,
+                      agentsEnvironment.routineContinue,
+                      {
+                        environmentId,
+                        input: { projectId, threadId, invocationId: invocation.invocationId },
+                      },
+                      { reportFailure: false },
+                    ),
+                  ).then((settled) => {
+                    if (
+                      activeScope.current !== JSON.stringify([environmentId, projectId, threadId])
+                    )
+                      return;
+                    resumeBusy.current = false;
+                    setResuming(null);
+                    const outcome = settled._tag === "Failure" ? settled : settled.value;
+                    if (outcome._tag === "Failure")
+                      alert(mNow(msg("Could not resume Routine.")), mNow(msg("Try again.")));
+                  });
+                }}
+              />
+            ) : null}
             {!unavailable &&
             (invocation.status === "queued" || invocation.status === "running") &&
             canStop ? (

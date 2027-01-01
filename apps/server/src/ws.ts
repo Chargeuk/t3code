@@ -4874,6 +4874,28 @@ const layerWsRpc = (
               ),
               Effect.mapError(() => new AgentRpcError({ code: "execution_failed" })),
             ),
+          [WS_METHODS.routineContinue]: (input) =>
+            startup
+              .enqueueCommand(
+                routineService.continueExistingText(
+                  input,
+                  sessions.verifyActive(currentSessionId).pipe(
+                    Effect.mapError(
+                      (cause) =>
+                        new RoutineService.RoutineExecutionError({
+                          operation: "authorize continuation",
+                          cause,
+                        }),
+                    ),
+                  ),
+                ),
+              )
+              .pipe(
+                Effect.tapError((cause) =>
+                  Effect.logWarning("Routine continuation request failed", { cause }),
+                ),
+                Effect.mapError(() => new AgentRpcError({ code: "execution_failed" })),
+              ),
           [WS_METHODS.knowledgeList]: (input) => knowledge.list(input),
           [WS_METHODS.knowledgeResolve]: (input) => knowledge.resolve(input),
           [WS_METHODS.knowledgeAdmit]: (input) => knowledge.admit(input),

@@ -819,6 +819,7 @@ export const WS_METHODS = {
   routineProgress: "codeinfo.routineProgress",
   routineSubscribe: "codeinfo.routineSubscribe",
   routineStop: "codeinfo.routineStop",
+  routineContinue: "codeinfo.routineContinue",
   knowledgeList: "knowledge.list",
   knowledgeResolve: "knowledge.resolve",
   knowledgeAdmit: "knowledge.admit",
@@ -1879,6 +1880,11 @@ const WsRoutineSubscribeRpc = Rpc.make(WS_METHODS.routineSubscribe, {
 const WsRoutineStopRpc = Rpc.make(WS_METHODS.routineStop, {
   payload: CodeinfoAgents.RoutineStopInput,
   success: CodeinfoAgents.RoutineStopResult,
+  error: AgentRpcError,
+});
+const WsRoutineContinueRpc = Rpc.make(WS_METHODS.routineContinue, {
+  payload: CodeinfoAgents.RoutineStopInput,
+  success: CodeinfoAgents.RoutineContinueResult,
   error: AgentRpcError,
 });
 
@@ -3111,6 +3117,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsRoutineProgressRpc,
   WsRoutineSubscribeRpc,
   WsRoutineStopRpc,
+  WsRoutineContinueRpc,
   WsKnowledgeListRpc,
   WsKnowledgeResolveRpc,
   WsKnowledgeAdmitRpc,

@@ -41,6 +41,8 @@ export function AgentRoutines(props: {
   const [startStep, setStartStep] = useState("1");
   const [busy, setBusy] = useState(false);
   const busyRef = useRef(false);
+  const [resuming, setResuming] = useState(false);
+  const resumeBusy = useRef(false);
   const launchAttempt = useRef<{ key: string; commandId: CommandId } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const mounted = useRef(false);
@@ -98,8 +100,12 @@ export function AgentRoutines(props: {
   );
   const canLaunch = useAtomValue(agentsEnvironment.agentLaunch.permissionAtom(props.environmentId));
   const canStop = useAtomValue(agentsEnvironment.routineStop.permissionAtom(props.environmentId));
+  const canResume = useAtomValue(
+    agentsEnvironment.routineContinue.permissionAtom(props.environmentId),
+  );
   const launch = useAtomCommand(agentsEnvironment.agentLaunch, { reportFailure: false });
   const stop = useAtomCommand(agentsEnvironment.routineStop, { reportFailure: false });
+  const resume = useAtomCommand(agentsEnvironment.routineContinue, { reportFailure: false });
   const statusLabel = (
     status:
       | RoutineProgress["status"]
@@ -191,6 +197,33 @@ export function AgentRoutines(props: {
           : gt`Could not start Routine ${{ commandName }} for ${{ profileName }}: ${{ reason }}`,
       );
     }
+  }
+
+  async function resumeRoutine(invocation: RoutineProgress) {
+    if (
+      busyRef.current ||
+      resumeBusy.current ||
+      !canResume ||
+      props.threadId === null ||
+      props.currentRouteThreadKeyRef.current !== props.routeThreadKey
+    )
+      return;
+    resumeBusy.current = true;
+    setResuming(true);
+    setError(null);
+    const result = await resume({
+      environmentId: props.environmentId,
+      input: {
+        projectId: props.projectId,
+        threadId: props.threadId,
+        invocationId: invocation.invocationId,
+      },
+    });
+    if (!mounted.current) return;
+    resumeBusy.current = false;
+    setResuming(false);
+    if (props.currentRouteThreadKeyRef.current !== props.routeThreadKey) return;
+    if (result._tag !== "Success") setError(gt`Could not resume Routine.`);
   }
 
   async function stopRoutine(invocation: RoutineProgress) {
@@ -352,6 +385,16 @@ export function AgentRoutines(props: {
                 <p>
                   {gt`Step ${{ step: invocation.diagnostic.step }}: ${{ operation: messages(routineDiagnosticOperation(invocation.diagnostic.operation)) }}`}
                 </p>
+              ) : null}
+              {invocation.status === "running" ? (
+                <Button
+                  size="xs"
+                  variant="outline"
+                  disabled={busy || resuming || !canResume}
+                  onClick={() => void resumeRoutine(invocation)}
+                >
+                  <T>Resume</T>
+                </Button>
               ) : null}
               {invocation.status === "queued" || invocation.status === "running" ? (
                 <Button

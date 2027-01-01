@@ -140,6 +140,8 @@ export const RoutineStopInput = Schema.Struct({
   invocationId: RoutineInvocationId,
 });
 export type RoutineStopInput = typeof RoutineStopInput.Type;
+export const RoutineContinueResult = Schema.Struct({ invocationId: RoutineInvocationId });
+export type RoutineContinueResult = typeof RoutineContinueResult.Type;
 export const RoutineStopResult = Schema.Struct({ applied: Schema.Boolean });
 export type RoutineStopResult = typeof RoutineStopResult.Type;
 

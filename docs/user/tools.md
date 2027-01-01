@@ -169,9 +169,11 @@ invalid, it continues with that project and reports a warning. Additional reposi
 currently accessed: T3 warns and skips distinct roots when your access cannot be verified, while
 continuing with the working project's eligible indexed source. You can optionally start at a one-based
 step; earlier items are skipped and the remaining
-items still require their usual permissions. Review Routine history or stop a running Routine from the
-associated thread. After a server restart, T3 can reconcile work it already recorded as accepted, but
-does not start fresh Routine dispatches from where they left off. Fresh-thread Routines are unavailable.
+items still require their usual permissions. From the associated thread, review Routine history or
+stop a running Routine. After a server restart, T3 can reconcile accepted work without automatically
+starting another item. With permission to operate in the project, you can request **Resume** from a
+running entry in Routine history. T3 resumes only from a verified point between items when the
+remaining items are messages. Fresh-thread Routines are unavailable.
 You can start an empty named Agent thread or continue a thread already bound to that profile. Starting
 with an initial message and delegating to a named Agent are currently unavailable, including over
 linked environments.

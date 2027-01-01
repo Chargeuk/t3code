@@ -31,6 +31,10 @@ export function createAgentsEnvironmentAtoms<R, E>(
       label: "environment-data:codeinfo:routine-stop",
       tag: WS_METHODS.routineStop,
     }),
+    routineContinue: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:codeinfo:routine-continue",
+      tag: WS_METHODS.routineContinue,
+    }),
   };
 }
 
