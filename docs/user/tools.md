@@ -160,8 +160,9 @@ catalog.
 
 Routine definition files are JSON with a nonempty `Description` and a nonempty `items` array. Items use a
 strict shape: a user message with `content` or `markdownFile`, or a re-ingest target of `sourceId`,
-`working`, or `plan_scope`. From a thread already associated with the profile, you can run ordered
-Routines when you have the required project, operation, and filesystem-read permissions. Re-ingest can
+`working`, or `plan_scope`. From a thread already associated with the profile, you can run ordered Routines when you have
+permission to operate in that project. If the steps selected by `startStep` include re-ingestion, you
+also need filesystem-read permission and an active session. Re-ingest can
 target the working project with `working`, or use `sourceId` when it matches that project's eligible
 indexed source. `plan_scope` uses the working project; if its optional plan handoff is missing or
 invalid, it continues with that project and reports a warning. Additional repository targets are not
