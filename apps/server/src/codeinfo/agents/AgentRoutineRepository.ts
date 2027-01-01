@@ -228,7 +228,12 @@ const make = Effect.gen(function* () {
     (effect) => wrap("createOrGet", effect).pipe(Effect.uninterruptible),
   );
   const decodeRows = Effect.fn("AgentRoutineRepository.decodeRows")(function* (
-    rows: ReadonlyArray<{ readonly invocation_id: string; readonly record_json: string }>,
+    rows: ReadonlyArray<{
+      readonly invocation_id: string;
+      readonly project_id: string;
+      readonly thread_id: string | null;
+      readonly record_json: string;
+    }>,
     operation: string,
   ) {
     const records: RoutineRecord[] = [];
@@ -240,6 +245,16 @@ const make = Effect.gen(function* () {
           invocationId: row.invocation_id,
           cause: result.failure._tag,
         });
+      } else if (
+        result.success.invocationId !== row.invocation_id ||
+        result.success.projectId !== row.project_id ||
+        result.success.threadId !== row.thread_id
+      ) {
+        yield* Effect.logWarning("Invalid Routine record", {
+          operation,
+          invocationId: row.invocation_id,
+          cause: "Stored invocation identity does not match its record",
+        });
       } else records.push(result.success);
     }
     return records;
@@ -248,8 +263,10 @@ const make = Effect.gen(function* () {
     function* (projectId: ProjectId, threadId: ThreadId) {
       const rows = yield* sql<{
         invocation_id: string;
+        project_id: string;
+        thread_id: string | null;
         record_json: string;
-      }>`SELECT invocation_id, record_json FROM routine_invocations WHERE project_id = ${projectId} AND thread_id = ${threadId} ORDER BY rowid`;
+      }>`SELECT invocation_id, project_id, thread_id, record_json FROM routine_invocations WHERE project_id = ${projectId} AND thread_id = ${threadId} ORDER BY rowid`;
       return yield* decodeRows(rows, "listForThread");
     },
     (effect) => wrap("listForThread", effect),
@@ -276,8 +293,10 @@ const make = Effect.gen(function* () {
     function* () {
       const rows = yield* sql<{
         invocation_id: string;
+        project_id: string;
+        thread_id: string | null;
         record_json: string;
-      }>`SELECT invocation_id, record_json FROM routine_invocations WHERE status IN ('queued', 'running') ORDER BY rowid`;
+      }>`SELECT invocation_id, project_id, thread_id, record_json FROM routine_invocations WHERE status IN ('queued', 'running') ORDER BY rowid`;
       return yield* decodeRows(rows, "listRecoverable");
     },
     (effect) => wrap("listRecoverable", effect),

@@ -61,7 +61,6 @@ export interface CatalogInputs {
 export interface AgentSummary {
   readonly name: string;
   readonly origin: CatalogOrigin;
-  readonly description?: string;
   readonly disabledReason?: string;
 }
 export interface RoutineSummary {
@@ -479,9 +478,6 @@ const make = Effect.gen(function* () {
             summaries.push({
               name,
               origin,
-              ...(entry.success.description === undefined
-                ? {}
-                : { description: entry.success.description }),
             });
           } else {
             seen.add(name);

@@ -1437,9 +1437,11 @@ const make = Effect.gen(function* () {
           (record.status !== "running" && record.status !== "queued") ||
           record.threadId === null ||
           record.waitMode === undefined ||
-          (record.active?.phase !== "dispatching" &&
-            record.active?.phase !== "accepted" &&
-            record.active?.phase !== "knowledge")
+          (record.active !== null &&
+            record.active.phase !== "dispatching" &&
+            record.active.phase !== "accepted" &&
+            record.active.phase !== "knowledge") ||
+          (record.active === null && !record.stopRequested)
         )
           return;
         const key = `routine-v1:${hashTelemetryId(
@@ -1458,14 +1460,15 @@ const make = Effect.gen(function* () {
         if (
           record.invocationId !== invocationId ||
           record.intentKey !== key ||
-          active.waitMode !== record.waitMode ||
+          (active !== null && active.waitMode !== record.waitMode) ||
           !Number.isInteger(record.startStep) ||
           record.startStep < 1 ||
           !Number.isInteger(record.totalSteps) ||
-          active.step !== record.currentStep ||
-          !Number.isInteger(active.step) ||
-          active.step < record.startStep ||
-          active.step > record.totalSteps
+          (active !== null &&
+            (active.step !== record.currentStep ||
+              !Number.isInteger(active.step) ||
+              active.step < record.startStep ||
+              active.step > record.totalSteps))
         )
           return yield* fail("reconcile invocation");
         const association = yield* repository
@@ -1480,6 +1483,10 @@ const make = Effect.gen(function* () {
         yield* threads
           .getProjectThreadRecords({ projectId: record.projectId, threadId: record.threadId }, [])
           .pipe(Effect.mapError((cause) => fail("authorize thread", cause)));
+        if (active === null) {
+          yield* stop({ invocationId, projectId: record.projectId, threadId: record.threadId });
+          return;
+        }
         if (active.phase === "knowledge") {
           if (
             active.knowledgeRunId === undefined ||
@@ -1505,7 +1512,14 @@ const make = Effect.gen(function* () {
           )
             return yield* fail("reconcile invocation");
           const reconciled = yield* reconcileDispatching(record);
-          if (reconciled.active?.phase === "accepted") yield* settleAccepted(reconciled, 1);
+          if (reconciled.active?.phase === "accepted") {
+            if (reconciled.stopRequested)
+              yield* stop({ invocationId, projectId: record.projectId, threadId: record.threadId });
+            const latest = yield* repository
+              .get(invocationId)
+              .pipe(Effect.mapError((cause) => fail("reload progress", cause)));
+            if (latest?.active?.phase === "accepted") yield* settleAccepted(latest, 1);
+          }
           return;
         }
         const itemKey = hashTelemetryId(encodeJson([CommandId.make(invocationId), active.step]));
@@ -1516,7 +1530,12 @@ const make = Effect.gen(function* () {
           active.runId === undefined
         )
           return yield* fail("reconcile invocation");
-        yield* settleAccepted(record, 1);
+        if (record.stopRequested)
+          yield* stop({ invocationId, projectId: record.projectId, threadId: record.threadId });
+        const latest = yield* repository
+          .get(invocationId)
+          .pipe(Effect.mapError((cause) => fail("reload progress", cause)));
+        if (latest?.active?.phase === "accepted") yield* settleAccepted(latest, 1);
       }),
     );
   });

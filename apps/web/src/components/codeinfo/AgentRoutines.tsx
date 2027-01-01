@@ -75,13 +75,19 @@ export function AgentRoutines(props: {
     open
       ? agentsEnvironment.agentCatalog({
           environmentId: props.environmentId,
-          input: {
-            projectId: props.projectId,
-            ...(props.threadId === null ? {} : { threadId: props.threadId }),
-          },
+          input: { projectId: props.projectId },
         })
       : null,
   );
+  const threadCatalog = useEnvironmentQuery(
+    open && props.threadId !== null
+      ? agentsEnvironment.agentCatalog({
+          environmentId: props.environmentId,
+          input: { projectId: props.projectId, threadId: props.threadId },
+        })
+      : null,
+  );
+  const routinesCatalog = props.threadId === null ? catalog : threadCatalog;
   const live = useEnvironmentQuery(
     props.threadId === null
       ? null
@@ -129,10 +135,20 @@ export function AgentRoutines(props: {
   const validStep = Number.isSafeInteger(step) && step > 0;
 
   async function launchAgent(profileName: string, commandName?: string) {
+    const selectedCatalog = commandName === undefined ? catalog : routinesCatalog;
+    const selectedAgent = selectedCatalog.data?.agents.find((agent) => agent.name === profileName);
+    const selectedRoutine = selectedAgent?.routines.find((routine) => routine.name === commandName);
     if (
       busyRef.current ||
       !canLaunch ||
-      (commandName !== undefined && (!validStep || props.threadId === null))
+      !selectedCatalog.isSuccess ||
+      !selectedAgent ||
+      !!selectedAgent.disabledReason ||
+      (commandName !== undefined &&
+        (!validStep ||
+          props.threadId === null ||
+          !selectedRoutine ||
+          !!selectedRoutine.disabledReason))
     )
       return;
     busyRef.current = true;
@@ -252,6 +268,9 @@ export function AgentRoutines(props: {
               <T>You do not have permission to launch Agents or Routines.</T>
             </p>
           ) : null}
+          <h3>
+            <T>Launch Agent</T>
+          </h3>
           {catalog.data?.agents.map((agent) => (
             <div key={agent.name} className="border-t py-2">
               <div className="flex items-center gap-2">
@@ -259,12 +278,35 @@ export function AgentRoutines(props: {
                 <Button
                   size="xs"
                   variant="outline"
-                  disabled={busy || !canLaunch || !!agent.disabledReason}
+                  disabled={busy || !canLaunch || !catalog.isSuccess || !!agent.disabledReason}
                   onClick={() => void launchAgent(agent.name)}
                 >
                   <T>Launch Agent</T>
                 </Button>
               </div>
+              {agent.description ? <p>{agent.description}</p> : null}
+              {agent.disabledReason ? <p>{agent.disabledReason}</p> : null}
+            </div>
+          ))}
+          {props.threadId !== null && threadCatalog.error ? (
+            <p role="alert">
+              {threadCatalog.error}{" "}
+              <Button size="xs" variant="outline" onClick={threadCatalog.refresh}>
+                <T>Retry</T>
+              </Button>
+            </p>
+          ) : null}
+          {props.threadId !== null && threadCatalog.isPending && threadCatalog.data === null ? (
+            <p>
+              <T>Loading Agents…</T>
+            </p>
+          ) : null}
+          <h3>
+            <T>Start Routine</T>
+          </h3>
+          {routinesCatalog.data?.agents.map((agent) => (
+            <div key={agent.name} className="border-t py-2">
+              <strong>{agent.name}</strong>
               {agent.description ? <p>{agent.description}</p> : null}
               {agent.disabledReason ? <p>{agent.disabledReason}</p> : null}
               {agent.routines.map((routine) => (
@@ -278,6 +320,7 @@ export function AgentRoutines(props: {
                         busy ||
                         !canLaunch ||
                         !validStep ||
+                        !routinesCatalog.isSuccess ||
                         props.threadId === null ||
                         !!agent.disabledReason ||
                         !!routine.disabledReason
