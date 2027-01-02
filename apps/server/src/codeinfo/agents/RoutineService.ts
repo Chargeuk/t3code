@@ -207,15 +207,6 @@ const make = Effect.gen(function* () {
     if (runs.length !== 1 || runs[0] === undefined) return yield* fail("reconcile accepted run");
     return { runId: runs[0], recorded };
   });
-  const acceptedRun = Effect.fn("RoutineService.acceptedRun")(function* (
-    commandId: CommandId,
-    threadId: NonNullable<RoutineRecord["threadId"]>,
-    messageId: MessageId,
-  ) {
-    const evidence = yield* acceptedEvidence(commandId, threadId, messageId);
-    if (evidence === null) return yield* fail("reconcile receipt");
-    return evidence.runId;
-  });
   const authoredText = (
     evidence: NonNullable<Effect.Success<ReturnType<typeof acceptedEvidence>>>,
     threadId: NonNullable<RoutineRecord["threadId"]>,
@@ -237,6 +228,35 @@ const make = Effect.gen(function* () {
     )?.event;
     return event?.type === "message.updated" ? event.payload.text : undefined;
   };
+  const acceptedRun = Effect.fn("RoutineService.acceptedRun")(function* (
+    commandId: CommandId,
+    threadId: NonNullable<RoutineRecord["threadId"]>,
+    messageId: MessageId,
+    prepared: { readonly text: string; readonly hash: string },
+  ) {
+    const evidence = yield* acceptedEvidence(commandId, threadId, messageId);
+    if (evidence === null) return yield* fail("reconcile receipt");
+    const messages = Array.from(evidence.recorded).flatMap(({ event }) =>
+      event.type === "message.updated" &&
+      event.threadId === threadId &&
+      event.payload.threadId === threadId &&
+      event.payload.id === messageId &&
+      event.payload.runId === evidence.runId
+        ? [event.payload]
+        : [],
+    );
+    const message = messages[0];
+    if (
+      messages.length !== 1 ||
+      message === undefined ||
+      message.role !== "user" ||
+      message.createdBy !== "system" ||
+      message.creationSource !== "server" ||
+      authoredText(evidence, threadId, messageId, evidence.runId, prepared.hash) !== prepared.text
+    )
+      return yield* fail("reconcile prepared message");
+    return evidence.runId;
+  });
   const finishKnowledge = Effect.fn("RoutineService.finishKnowledge")(function* (
     record: RoutineRecord,
   ) {
@@ -643,7 +663,12 @@ const make = Effect.gen(function* () {
         const messageId = active.messageId;
         const evidence = yield* Effect.result(
           Effect.gen(function* () {
-            const originalRunId = yield* acceptedRun(commandId, threadId, messageId);
+            if (active.preparedMessage === undefined || active.preparedHash === undefined)
+              return yield* fail("reconcile prepared message");
+            const originalRunId = yield* acceptedRun(commandId, threadId, messageId, {
+              text: active.preparedMessage,
+              hash: active.preparedHash,
+            });
             const projection = yield* threads
               .getProjectThreadRecords(
                 { projectId: dispatching.projectId, threadId },
@@ -1087,11 +1112,13 @@ const make = Effect.gen(function* () {
               )
                 return yield* fail("validate continuation prefix");
               const key = hashTelemetryId(encodeJson([input.commandId, step]));
-              const runId = yield* acceptedRun(
+              const evidence = yield* acceptedEvidence(
                 CommandId.make(`routine:${key}`),
                 threadId,
                 MessageId.make(`routine:${key}`),
               );
+              if (evidence === null) return yield* fail("reconcile receipt");
+              const runId = evidence.runId;
               if (runId !== item.runId) return yield* fail("validate continuation prefix");
               if (item.resultRunId === runId) {
                 const projection = yield* threads
@@ -1724,7 +1751,7 @@ const make = Effect.gen(function* () {
               );
               if (receiptResult._tag === "Failure") return yield* unresolved(receiptResult.failure);
               const receipt = receiptResult.success;
-              let runId = active.runId;
+              let runId: typeof active.runId;
               if (Option.isSome(receipt)) return yield* unresolved(fail("conflicting receipt"));
               const projectReceipt = yield* Effect.result(
                 receipts
@@ -1737,6 +1764,7 @@ const make = Effect.gen(function* () {
                 return yield* unresolved(fail("conflicting receipt"));
               if (active.preparedMessage === undefined)
                 return yield* unresolved(fail("missing prepared message"));
+              const preparedMessage = active.preparedMessage;
               const modelSelection = record.modelSelection ?? input.modelSelection;
               if (continuation !== undefined) {
                 const live = yield* Effect.result(continuation.verifyCaller);
@@ -1763,7 +1791,7 @@ const make = Effect.gen(function* () {
                     threadId,
                     commandId,
                     messageId,
-                    text: active.preparedMessage,
+                    text: preparedMessage,
                     attachments: [],
                     mode: "queue",
                     createdBy: "system",
@@ -1772,9 +1800,12 @@ const make = Effect.gen(function* () {
                   })
                   .pipe(
                     Effect.flatMap((sent) =>
-                      sent.message.id !== messageId || sent.message.text !== active.preparedMessage
+                      sent.message.id !== messageId || sent.message.text !== preparedMessage
                         ? Effect.fail(fail("match accepted message"))
-                        : acceptedRun(commandId, threadId, messageId),
+                        : acceptedRun(commandId, threadId, messageId, {
+                            text: preparedMessage,
+                            hash: preparedHash,
+                          }),
                     ),
                   ),
               );
@@ -1804,7 +1835,10 @@ const make = Effect.gen(function* () {
                         return { kind: "rejected" as const };
                       return { kind: "unresolved" as const };
                     }
-                    const acceptedId = yield* acceptedRun(commandId, threadId, messageId);
+                    const acceptedId = yield* acceptedRun(commandId, threadId, messageId, {
+                      text: preparedMessage,
+                      hash: preparedHash,
+                    });
                     const projection = yield* threads
                       .getProjectThreadRecords(
                         { projectId: input.projectId, threadId },
