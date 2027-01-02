@@ -500,12 +500,39 @@ const make = Effect.gen(function* () {
               hashTelemetryId(active.preparedMessage) !== active.preparedHash))
         )
           return yield* fail("reconcile active item");
-        const receipt = yield* receipts
-          .getByCommandId(active.commandId)
-          .pipe(Effect.mapError((cause) => fail("read receipt", cause)));
-        if (Option.isNone(receipt)) return current;
+        const unresolved = Effect.fn("RoutineService.unresolvedDispatch")(function* (
+          cause?: unknown,
+        ) {
+          if (cause !== undefined)
+            yield* Effect.logWarning("Routine message reconciliation failed", {
+              invocationId: current.invocationId,
+              step: active.step,
+              cause,
+            });
+          const next: RoutineRecord = {
+            ...current,
+            status: "unresolved",
+            error: "Routine message ownership unresolved",
+            updatedAt: DateTime.formatIso(yield* DateTime.now),
+          };
+          if (
+            !(yield* repository
+              .replace(next, current.version)
+              .pipe(Effect.mapError((error) => fail("save unresolved dispatch", error))))
+          )
+            return yield* fail("concurrent progress");
+          return { ...next, version: current.version + 1 };
+        });
+        const readReceipt = yield* Effect.result(
+          receipts
+            .getByCommandId(active.commandId)
+            .pipe(Effect.mapError((cause) => fail("read receipt", cause))),
+        );
+        if (readReceipt._tag === "Failure") return yield* unresolved(readReceipt.failure);
+        const receipt = readReceipt.success;
+        if (Option.isNone(receipt)) return yield* unresolved();
         if (receipt.value.commandType !== "message.dispatch" || receipt.value.threadId !== threadId)
-          return yield* fail("conflicting receipt");
+          return yield* unresolved(fail("conflicting receipt"));
         if (receipt.value.status === "rejected") {
           const failed: RoutineRecord = {
             ...current,
@@ -525,23 +552,35 @@ const make = Effect.gen(function* () {
             return yield* fail("concurrent progress");
           return { ...failed, version: current.version + 1 };
         }
-        const originalRunId = yield* acceptedRun(active.commandId, threadId, active.messageId);
-        const projection = yield* threads
-          .getProjectThreadRecords(
-            { projectId: dispatching.projectId, threadId },
-            ["messages", "runs"],
-            { messageIds: [active.messageId], runIds: [originalRunId] },
-          )
-          .pipe(Effect.mapError((cause) => fail("reconcile message", cause)));
-        const message = projection.messages.find((value) => value.id === active.messageId);
-        const run = projection.runs.find(
-          (value) => value.id === originalRunId && value.userMessageId === active.messageId,
+        const commandId = active.commandId;
+        const messageId = active.messageId;
+        const evidence = yield* Effect.result(
+          Effect.gen(function* () {
+            const originalRunId = yield* acceptedRun(commandId, threadId, messageId);
+            const projection = yield* threads
+              .getProjectThreadRecords(
+                { projectId: dispatching.projectId, threadId },
+                ["messages", "runs"],
+                { messageIds: [messageId], runIds: [originalRunId] },
+              )
+              .pipe(Effect.mapError((cause) => fail("reconcile message", cause)));
+            const message = projection.messages.find((value) => value.id === active.messageId);
+            const run = projection.runs.find(
+              (value) => value.id === originalRunId && value.userMessageId === active.messageId,
+            );
+            if (
+              message === undefined ||
+              run === undefined ||
+              message.runId !== run.id ||
+              (active.preparedMessage !== undefined && message.text !== active.preparedMessage) ||
+              (active.runId !== undefined && active.runId !== run.id)
+            )
+              return yield* fail("reconcile accepted run");
+            return run;
+          }),
         );
-        if (message === undefined || run === undefined) return current;
-        if (active.preparedMessage !== undefined && message.text !== active.preparedMessage)
-          return yield* fail("reconcile prepared message");
-        if (active.runId !== undefined && active.runId !== run.id)
-          return yield* fail("reconcile accepted run");
+        if (evidence._tag === "Failure") return yield* unresolved(evidence.failure);
+        const run = evidence.success;
         const accepted: RoutineRecord = {
           ...current,
           active: {
@@ -1384,6 +1423,12 @@ const make = Effect.gen(function* () {
                       });
                       return yield* fail("admit Knowledge", cause);
                     }
+                    yield* Effect.logWarning("Routine Knowledge admission unresolved", {
+                      invocationId,
+                      step,
+                      sourceId,
+                      cause,
+                    });
                     record = yield* save({
                       ...record,
                       status: "unresolved",
@@ -1436,34 +1481,29 @@ const make = Effect.gen(function* () {
             }
             continue;
           }
-          const hadActive = record.active !== null;
+          if (record.active !== null) return yield* fail("reconcile active item");
           const step = index + 1;
-          const preparedResult =
-            record.active?.phase === "accepted"
-              ? undefined
-              : yield* Effect.result(
-                  definitions.prepareMessage({
-                    ...resolved.catalogInputs,
-                    agent: resolved.definition,
-                    item,
-                  }),
-                );
-          if (preparedResult?._tag === "Failure") {
-            if (!hadActive)
-              record = yield* save({
-                ...record,
-                status: "failed",
-                error: "Message preparation failed",
-                items: record.items.map((value) =>
-                  value.step === step ? { ...value, status: "failed", outcome: "failure" } : value,
-                ),
-                updatedAt: DateTime.formatIso(yield* DateTime.now),
-              });
+          const preparedResult = yield* Effect.result(
+            definitions.prepareMessage({
+              ...resolved.catalogInputs,
+              agent: resolved.definition,
+              item,
+            }),
+          );
+          if (preparedResult._tag === "Failure") {
+            record = yield* save({
+              ...record,
+              status: "failed",
+              error: "Message preparation failed",
+              items: record.items.map((value) =>
+                value.step === step ? { ...value, status: "failed", outcome: "failure" } : value,
+              ),
+              updatedAt: DateTime.formatIso(yield* DateTime.now),
+            });
             return yield* fail("prepare message", preparedResult.failure);
           }
-          const prepared = preparedResult?.success;
-          if (prepared?.kind === "skip") {
-            if (hadActive) return yield* fail("reconcile active item");
+          const prepared = preparedResult.success;
+          if (prepared.kind === "skip") {
             if (step === record.totalSteps) {
               return yield* controlLocks.withLock(
                 input.commandId,
@@ -1503,9 +1543,7 @@ const make = Effect.gen(function* () {
           const commandId = CommandId.make(`routine:${key}`);
           const messageId = MessageId.make(`routine:${key}`);
           const preparedHash =
-            prepared?.kind === "instruction"
-              ? hashTelemetryId(prepared.instruction)
-              : record.active?.preparedHash;
+            prepared.kind === "instruction" ? hashTelemetryId(prepared.instruction) : undefined;
           if (preparedHash === undefined) return yield* fail("missing prepared hash");
           const controlled = yield* controlLocks.withLock(
             input.commandId,
@@ -1582,87 +1620,68 @@ const make = Effect.gen(function* () {
                 active.messageId !== messageId ||
                 active.preparedHash !== preparedHash ||
                 active.waitMode !== waitMode ||
-                (active.phase !== "dispatching" && active.phase !== "accepted")
+                active.phase !== "dispatching"
               )
                 return yield* fail("reconcile active item");
-              const receipt = yield* receipts
-                .getByCommandId(commandId)
-                .pipe(Effect.mapError((cause) => fail("read receipt", cause)));
+              const unresolved = Effect.fn("RoutineService.markDispatchUnresolved")(function* (
+                cause: RoutineExecutionError,
+              ) {
+                record = yield* save({
+                  ...record,
+                  status: "unresolved",
+                  error: "Routine message ownership unresolved",
+                  updatedAt: DateTime.formatIso(yield* DateTime.now),
+                });
+                return yield* cause;
+              });
+              const receiptResult = yield* Effect.result(
+                receipts
+                  .getByCommandId(commandId)
+                  .pipe(Effect.mapError((cause) => fail("read receipt", cause))),
+              );
+              if (receiptResult._tag === "Failure") return yield* unresolved(receiptResult.failure);
+              const receipt = receiptResult.success;
               if (
                 Option.isSome(receipt) &&
                 (receipt.value.threadId !== threadId ||
                   receipt.value.commandType !== "message.dispatch")
               )
-                return yield* fail("conflicting receipt");
-              if (Option.isSome(receipt) && receipt.value.status === "rejected") {
-                if (active.phase !== "dispatching" || !hadActive)
-                  return yield* fail("conflicting receipt");
-                record = yield* save({
-                  ...record,
-                  active: null,
-                  status: "failed",
-                  error: "Message dispatch rejected",
-                  items: record.items.map((value) =>
-                    value.step === step
-                      ? { ...value, status: "failed", outcome: "failure" }
-                      : value,
-                  ),
-                  updatedAt: DateTime.formatIso(yield* DateTime.now),
-                });
-                return yield* fail("dispatch rejected", receipt.value.error);
-              }
+                return yield* unresolved(fail("conflicting receipt"));
               let runId = active.runId;
-              if (active.phase === "dispatching" && hadActive) {
-                if (Option.isNone(receipt)) return false;
-                const originalRunId = yield* acceptedRun(commandId, threadId, messageId);
-                const projection = yield* threads
-                  .getProjectThreadRecords(
-                    { projectId: input.projectId, threadId },
-                    ["messages", "runs"],
-                    { messageIds: [messageId], runIds: [originalRunId] },
-                  )
-                  .pipe(Effect.mapError((cause) => fail("reconcile message", cause)));
-                const message = projection.messages.find((value) => value.id === messageId);
-                const run = projection.runs.find(
-                  (value) => value.id === originalRunId && value.userMessageId === messageId,
-                );
-                if (message === undefined || run === undefined) return false;
-                if (active.preparedMessage !== undefined && message.text !== active.preparedMessage)
-                  return yield* fail("reconcile prepared message");
-                runId = run.id;
-              } else if (active.phase === "dispatching") {
-                if (
-                  Option.isSome(receipt) ||
-                  Option.isSome(
-                    yield* receipts
-                      .getProjectByCommandId(commandId)
-                      .pipe(Effect.mapError((cause) => fail("read project receipt", cause))),
-                  )
-                )
-                  return yield* fail("conflicting receipt");
-                if (active.preparedMessage === undefined)
-                  return yield* fail("missing prepared message");
-                const modelSelection = record.modelSelection ?? input.modelSelection;
-                if (continuation !== undefined) {
-                  const live = yield* Effect.result(continuation.verifyCaller);
-                  if (live._tag === "Failure") {
-                    record = yield* save({
-                      ...record,
-                      active: null,
-                      status: "failed",
-                      error: "Routine continuation authorization failed",
-                      items: record.items.map((value) =>
-                        value.step === step
-                          ? { ...value, status: "failed", outcome: "failure" }
-                          : value,
-                      ),
-                      updatedAt: DateTime.formatIso(yield* DateTime.now),
-                    });
-                    return yield* live.failure;
-                  }
+              if (Option.isSome(receipt)) return yield* unresolved(fail("conflicting receipt"));
+              const projectReceipt = yield* Effect.result(
+                receipts
+                  .getProjectByCommandId(commandId)
+                  .pipe(Effect.mapError((cause) => fail("read project receipt", cause))),
+              );
+              if (projectReceipt._tag === "Failure")
+                return yield* unresolved(projectReceipt.failure);
+              if (Option.isSome(projectReceipt.success))
+                return yield* unresolved(fail("conflicting receipt"));
+              if (active.preparedMessage === undefined)
+                return yield* unresolved(fail("missing prepared message"));
+              const modelSelection = record.modelSelection ?? input.modelSelection;
+              if (continuation !== undefined) {
+                const live = yield* Effect.result(continuation.verifyCaller);
+                if (live._tag === "Failure") {
+                  record = yield* save({
+                    ...record,
+                    active: null,
+                    status: "failed",
+                    error: "Routine continuation authorization failed",
+                    items: record.items.map((value) =>
+                      value.step === step
+                        ? { ...value, status: "failed", outcome: "failure" }
+                        : value,
+                    ),
+                    updatedAt: DateTime.formatIso(yield* DateTime.now),
+                  });
+                  return yield* live.failure;
                 }
-                const sentResult = yield* Effect.result(
-                  threads.sendToThread({
+              }
+              const sentResult = yield* Effect.result(
+                threads
+                  .sendToThread({
                     projectId: input.projectId,
                     threadId,
                     commandId,
@@ -1673,111 +1692,95 @@ const make = Effect.gen(function* () {
                     createdBy: "system",
                     creationSource: "server",
                     ...(modelSelection === undefined ? {} : { modelSelection }),
-                  }),
-                );
-                if (sentResult._tag === "Failure") {
-                  const cause = sentResult.failure;
-                  const evidence = yield* Effect.result(
-                    Effect.gen(function* () {
-                      const after = yield* receipts
-                        .getByCommandId(commandId)
-                        .pipe(Effect.mapError((error) => fail("read receipt", error)));
+                  })
+                  .pipe(
+                    Effect.flatMap((sent) =>
+                      sent.message.id !== messageId || sent.message.text !== active.preparedMessage
+                        ? Effect.fail(fail("match accepted message"))
+                        : acceptedRun(commandId, threadId, messageId),
+                    ),
+                  ),
+              );
+              if (sentResult._tag === "Failure") {
+                const cause = sentResult.failure;
+                const evidence = yield* Effect.result(
+                  Effect.gen(function* () {
+                    const after = yield* receipts
+                      .getByCommandId(commandId)
+                      .pipe(Effect.mapError((error) => fail("read receipt", error)));
+                    if (
+                      Option.isSome(after) &&
+                      after.value.threadId === threadId &&
+                      after.value.commandType === "message.dispatch" &&
+                      after.value.status === "rejected"
+                    )
+                      return { kind: "rejected" as const };
+                    if (Option.isNone(after)) {
+                      const projectReceipt = yield* receipts
+                        .getProjectByCommandId(commandId)
+                        .pipe(Effect.mapError((error) => fail("read project receipt", error)));
                       if (
-                        Option.isSome(after) &&
-                        after.value.threadId === threadId &&
-                        after.value.commandType === "message.dispatch" &&
-                        after.value.status === "rejected"
+                        Option.isNone(projectReceipt) &&
+                        (cause._tag === "ThreadManagementThreadArchivedError" ||
+                          cause._tag === "ThreadManagementWorktreeRestoreError")
                       )
                         return { kind: "rejected" as const };
-                      if (Option.isNone(after)) {
-                        const projectReceipt = yield* receipts
-                          .getProjectByCommandId(commandId)
-                          .pipe(Effect.mapError((error) => fail("read project receipt", error)));
-                        if (
-                          Option.isNone(projectReceipt) &&
-                          (cause._tag === "ThreadManagementThreadArchivedError" ||
-                            cause._tag === "ThreadManagementWorktreeRestoreError")
-                        )
-                          return { kind: "rejected" as const };
-                        return { kind: "unresolved" as const };
-                      }
-                      const acceptedId = yield* acceptedRun(commandId, threadId, messageId);
-                      const projection = yield* threads
-                        .getProjectThreadRecords(
-                          { projectId: input.projectId, threadId },
-                          ["messages", "runs"],
-                          { messageIds: [messageId], runIds: [acceptedId] },
-                        )
-                        .pipe(Effect.mapError((error) => fail("reconcile message", error)));
-                      if (
-                        !projection.messages.some(
-                          (message) =>
-                            message.id === messageId &&
-                            message.runId === acceptedId &&
-                            message.text === active.preparedMessage,
-                        ) ||
-                        !projection.runs.some(
-                          (run) => run.id === acceptedId && run.userMessageId === messageId,
-                        )
+                      return { kind: "unresolved" as const };
+                    }
+                    const acceptedId = yield* acceptedRun(commandId, threadId, messageId);
+                    const projection = yield* threads
+                      .getProjectThreadRecords(
+                        { projectId: input.projectId, threadId },
+                        ["messages", "runs"],
+                        { messageIds: [messageId], runIds: [acceptedId] },
                       )
-                        return { kind: "unresolved" as const };
-                      return { kind: "accepted" as const, runId: acceptedId };
-                    }),
-                  );
-                  if (evidence._tag === "Failure")
-                    yield* Effect.logWarning("Routine message reconciliation failed", {
-                      invocationId,
-                      cause: evidence.failure,
-                      dispatchCause: cause,
-                    });
-                  if (evidence._tag === "Success" && evidence.success.kind === "accepted") {
-                    runId = evidence.success.runId;
-                  } else {
-                    const rejected =
-                      evidence._tag === "Success" && evidence.success.kind === "rejected";
-                    record = yield* save({
-                      ...record,
-                      ...(rejected ? { active: null } : {}),
-                      status: rejected ? "failed" : "unresolved",
-                      error: rejected
-                        ? "Message dispatch rejected"
-                        : "Routine message ownership unresolved",
-                      items: record.items.map((value) =>
-                        rejected && value.step === step
-                          ? { ...value, status: "failed", outcome: "failure" }
-                          : value,
-                      ),
-                      updatedAt: DateTime.formatIso(yield* DateTime.now),
-                    });
-                    return yield* fail("dispatch message", cause);
-                  }
+                      .pipe(Effect.mapError((error) => fail("reconcile message", error)));
+                    if (
+                      !projection.messages.some(
+                        (message) =>
+                          message.id === messageId &&
+                          message.runId === acceptedId &&
+                          message.text === active.preparedMessage,
+                      ) ||
+                      !projection.runs.some(
+                        (run) => run.id === acceptedId && run.userMessageId === messageId,
+                      )
+                    )
+                      return { kind: "unresolved" as const };
+                    return { kind: "accepted" as const, runId: acceptedId };
+                  }),
+                );
+                if (evidence._tag === "Failure")
+                  yield* Effect.logWarning("Routine message reconciliation failed", {
+                    invocationId,
+                    cause: evidence.failure,
+                    dispatchCause: cause,
+                  });
+                if (evidence._tag === "Success" && evidence.success.kind === "accepted") {
+                  runId = evidence.success.runId;
                 } else {
-                  const sent = sentResult.success;
-                  if (sent.message.id !== messageId || sent.message.text !== active.preparedMessage)
-                    return yield* fail("match accepted message");
-                  runId = yield* acceptedRun(commandId, threadId, messageId);
+                  const rejected =
+                    evidence._tag === "Success" && evidence.success.kind === "rejected";
+                  record = yield* save({
+                    ...record,
+                    ...(rejected ? { active: null } : {}),
+                    status: rejected ? "failed" : "unresolved",
+                    error: rejected
+                      ? "Message dispatch rejected"
+                      : "Routine message ownership unresolved",
+                    items: record.items.map((value) =>
+                      rejected && value.step === step
+                        ? { ...value, status: "failed", outcome: "failure" }
+                        : value,
+                    ),
+                    updatedAt: DateTime.formatIso(yield* DateTime.now),
+                  });
+                  return yield* fail("dispatch message", cause);
                 }
+              } else {
+                runId = sentResult.success;
               }
-              if (active.phase === "accepted" && Option.isNone(receipt))
-                return yield* fail("missing accepted receipt");
-              if (active.phase === "accepted") {
-                const projection = yield* threads
-                  .getProjectThreadRecords(
-                    { projectId: input.projectId, threadId },
-                    ["messages", "runs"],
-                    { messageIds: [messageId], runForMessageId: messageId },
-                  )
-                  .pipe(Effect.mapError((cause) => fail("reconcile message", cause)));
-                const message = projection.messages.find((value) => value.id === messageId);
-                if (
-                  message?.runId !== runId ||
-                  !projection.runs.some(
-                    (value) => value.id === runId && value.userMessageId === messageId,
-                  )
-                )
-                  return yield* fail("reconcile accepted run");
-              }
-              if (runId === undefined) return yield* fail("missing accepted run");
+              if (runId === undefined) return yield* unresolved(fail("missing accepted run"));
               if (active.phase === "dispatching") {
                 record = yield* save({
                   ...record,
@@ -1796,7 +1799,7 @@ const make = Effect.gen(function* () {
                   updatedAt: DateTime.formatIso(yield* DateTime.now),
                 });
               }
-              return true;
+              return record;
             }),
           );
           if (!controlled)
@@ -1805,6 +1808,7 @@ const make = Effect.gen(function* () {
                 .get(invocationId)
                 .pipe(Effect.mapError((cause) => fail("reload progress", cause)))) ?? record
             );
+          record = controlled;
           if (record.stopRequested) return record;
           const runId = record.active?.runId;
           if (runId === undefined) return yield* fail("missing accepted run");

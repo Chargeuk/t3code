@@ -13651,5 +13651,22 @@
   "c37824d963c45efa": "Nachrichtenvorbereitung",
   "d2ffcc5081dcf461": "Nachrichtenzuordnung",
   "e055e0b80df42da8": "Nachrichtenversand",
-  "1502663942079065": "Die Routine konnte nicht fortgesetzt werden."
+  "1502663942079065": "Die Routine konnte nicht fortgesetzt werden.",
+  "cc97ac96837ac7a1": "Der Agentenname ist ungültig.",
+  "9c28f434606a89cf": "Der Agentenkatalog ist nicht verfügbar.",
+  "a7d44eb367a426c1": "Der Agent wurde in seinem ursprünglichen Katalog nicht gefunden.",
+  "18c8942bd755bdd6": "Der Agent wurde nicht gefunden.",
+  "4760aaee0b01c819": "Der Agent hat einen ungültigen Pfad.",
+  "756aac918bfd95bc": "Der Agentenkatalog konnte nicht gelesen werden.",
+  "49922f4e59ab201e": "Das Verzeichnis des Agentenkatalogs ist unsicher.",
+  "7721f8a40de2a9f4": "Eine Agentendatei konnte nicht gelesen werden oder ist unsicher.",
+  "559fcd86d7250ac2": "Die Agentenkonfiguration enthält ungültiges TOML.",
+  "53ac1fe82bee19ee": "Dieser Thread ist diesem Agenten nicht zugeordnet.",
+  "ab16f6c37c8fcac4": "Dieser Agent ist nicht verfügbar.",
+  "b9b16c740c8f122a": "Der Routine-Name ist ungültig.",
+  "9796b96d015f0254": "Die Routine hat einen ungültigen Pfad.",
+  "49f3570860c97606": "Die Routine-Datei konnte nicht gelesen werden oder ist unsicher.",
+  "6a51abd31afaf998": "Die Routine-Definition ist ungültig.",
+  "a06a2aca149c534e": "Die Routine wurde nicht gefunden.",
+  "732fa6be8977d19a": "Diese Routine ist nicht verfügbar."
 }

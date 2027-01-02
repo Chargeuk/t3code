@@ -14274,5 +14274,22 @@
   "c37824d963c45efa": "Przygotowanie wiadomości",
   "d2ffcc5081dcf461": "Własność wiadomości",
   "e055e0b80df42da8": "Wysłanie wiadomości",
-  "1502663942079065": "Nie udało się wznowić rutyny."
+  "1502663942079065": "Nie udało się wznowić rutyny.",
+  "cc97ac96837ac7a1": "Nazwa agenta jest nieprawidłowa.",
+  "9c28f434606a89cf": "Katalog agentów jest niedostępny.",
+  "a7d44eb367a426c1": "Nie znaleziono agenta w jego pierwotnym katalogu.",
+  "18c8942bd755bdd6": "Nie znaleziono agenta.",
+  "4760aaee0b01c819": "Ścieżka agenta jest nieprawidłowa.",
+  "756aac918bfd95bc": "Nie udało się odczytać katalogu agentów.",
+  "49922f4e59ab201e": "Katalog z agentami jest niebezpieczny.",
+  "7721f8a40de2a9f4": "Nie udało się odczytać pliku agenta lub jest on niebezpieczny.",
+  "559fcd86d7250ac2": "Konfiguracja agenta zawiera nieprawidłowy TOML.",
+  "53ac1fe82bee19ee": "Ten wątek nie jest powiązany z tym agentem.",
+  "ab16f6c37c8fcac4": "Ten agent jest niedostępny.",
+  "b9b16c740c8f122a": "Nazwa rutyny jest nieprawidłowa.",
+  "9796b96d015f0254": "Ścieżka rutyny jest nieprawidłowa.",
+  "49f3570860c97606": "Nie udało się odczytać pliku rutyny lub jest on niebezpieczny.",
+  "6a51abd31afaf998": "Definicja rutyny jest nieprawidłowa.",
+  "a06a2aca149c534e": "Nie znaleziono rutyny.",
+  "732fa6be8977d19a": "Ta rutyna jest niedostępna."
 }

@@ -1,7 +1,9 @@
 import { useAtomValue } from "@effect/atom-react";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import {
+  agentCatalogDisabledReason,
   createFreshAgentLaunch,
+  routineCatalogDisabledReason,
   routineDiagnosticOperation,
   routineKnowledgeWarning,
 } from "@t3tools/client-runtime/state/codeinfo/agents";
@@ -256,7 +258,9 @@ function CatalogContents({
           <View key={agent.name} layout={{ gap: 2 }}>
             <Text color={theme.foreground}>{agent.name}</Text>
             {agent.description ? <Text color={theme.secondary}>{agent.description}</Text> : null}
-            {agent.disabledReason ? <Text color={theme.danger}>{agent.disabledReason}</Text> : null}
+            {agent.disabledReason ? (
+              <Text color={theme.danger}>{m(agentCatalogDisabledReason(agent.disabledReason))}</Text>
+            ) : null}
             {!readOnly ? (
               <Button
                 compact
@@ -280,7 +284,9 @@ function CatalogContents({
                   <Text color={theme.muted}>{routine.description}</Text>
                 ) : null}
                 {routine.disabledReason ? (
-                  <Text color={theme.danger}>{routine.disabledReason}</Text>
+                  <Text color={theme.danger}>
+                    {m(routineCatalogDisabledReason(routine.disabledReason))}
+                  </Text>
                 ) : null}
                 {readOnly && threadId !== undefined ? (
                   <Button

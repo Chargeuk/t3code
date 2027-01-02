@@ -13456,5 +13456,22 @@
   "c37824d963c45efa": "Préparation du message",
   "d2ffcc5081dcf461": "Attribution du message",
   "e055e0b80df42da8": "Envoi du message",
-  "1502663942079065": "Impossible de reprendre la routine."
+  "1502663942079065": "Impossible de reprendre la routine.",
+  "cc97ac96837ac7a1": "Le nom de l’agent est invalide.",
+  "9c28f434606a89cf": "Le catalogue d’agents est indisponible.",
+  "a7d44eb367a426c1": "L’agent est introuvable dans son catalogue d’origine.",
+  "18c8942bd755bdd6": "L’agent est introuvable.",
+  "4760aaee0b01c819": "Le chemin de l’agent est invalide.",
+  "756aac918bfd95bc": "Le catalogue d’agents n’a pas pu être lu.",
+  "49922f4e59ab201e": "Le répertoire du catalogue d’agents n’est pas sûr.",
+  "7721f8a40de2a9f4": "Un fichier de l’agent n’a pas pu être lu ou n’est pas sûr.",
+  "559fcd86d7250ac2": "La configuration de l’agent contient du TOML invalide.",
+  "53ac1fe82bee19ee": "Ce fil n’est pas associé à cet agent.",
+  "ab16f6c37c8fcac4": "Cet agent est indisponible.",
+  "b9b16c740c8f122a": "Le nom de la routine est invalide.",
+  "9796b96d015f0254": "Le chemin de la routine est invalide.",
+  "49f3570860c97606": "Le fichier de la routine n’a pas pu être lu ou n’est pas sûr.",
+  "6a51abd31afaf998": "La définition de la routine est invalide.",
+  "a06a2aca149c534e": "La routine est introuvable.",
+  "732fa6be8977d19a": "Cette routine est indisponible."
 }

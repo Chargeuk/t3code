@@ -1,6 +1,8 @@
 import { useAtomValue } from "@effect/atom-react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import {
+  agentCatalogDisabledReason,
+  routineCatalogDisabledReason,
   routineDiagnosticOperation,
   routineKnowledgeWarning,
 } from "@t3tools/client-runtime/state/codeinfo/agents";
@@ -318,7 +320,9 @@ export function AgentRoutines(props: {
                 </Button>
               </div>
               {agent.description ? <p>{agent.description}</p> : null}
-              {agent.disabledReason ? <p>{agent.disabledReason}</p> : null}
+              {agent.disabledReason ? (
+                <p>{messages(agentCatalogDisabledReason(agent.disabledReason))}</p>
+              ) : null}
             </div>
           ))}
           {props.threadId !== null && threadCatalog.error ? (
@@ -341,7 +345,9 @@ export function AgentRoutines(props: {
             <div key={agent.name} className="border-t py-2">
               <strong>{agent.name}</strong>
               {agent.description ? <p>{agent.description}</p> : null}
-              {agent.disabledReason ? <p>{agent.disabledReason}</p> : null}
+              {agent.disabledReason ? (
+                <p>{messages(agentCatalogDisabledReason(agent.disabledReason))}</p>
+              ) : null}
               {agent.routines.map((routine) => (
                 <div key={routine.name} className="ml-3 py-1">
                   <div className="flex items-center gap-2">
@@ -364,7 +370,9 @@ export function AgentRoutines(props: {
                     </Button>
                   </div>
                   {routine.description ? <p>{routine.description}</p> : null}
-                  {routine.disabledReason ? <p>{routine.disabledReason}</p> : null}
+                  {routine.disabledReason ? (
+                    <p>{messages(routineCatalogDisabledReason(routine.disabledReason))}</p>
+                  ) : null}
                 </div>
               ))}
             </div>

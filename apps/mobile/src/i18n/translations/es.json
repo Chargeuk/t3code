@@ -8566,5 +8566,22 @@
   "c37824d963c45efa": "Preparación del mensaje",
   "d2ffcc5081dcf461": "Asignación del mensaje",
   "e055e0b80df42da8": "Envío del mensaje",
-  "1502663942079065": "No se pudo reanudar la rutina."
+  "1502663942079065": "No se pudo reanudar la rutina.",
+  "cc97ac96837ac7a1": "El nombre del agente no es válido.",
+  "9c28f434606a89cf": "El catálogo de agentes no está disponible.",
+  "a7d44eb367a426c1": "No se encontró el agente en su catálogo original.",
+  "18c8942bd755bdd6": "No se encontró el agente.",
+  "4760aaee0b01c819": "La ruta del agente no es válida.",
+  "756aac918bfd95bc": "No se pudo leer el catálogo de agentes.",
+  "49922f4e59ab201e": "El directorio del catálogo de agentes no es seguro.",
+  "7721f8a40de2a9f4": "No se pudo leer un archivo del agente o no es seguro.",
+  "559fcd86d7250ac2": "La configuración del agente contiene TOML no válido.",
+  "53ac1fe82bee19ee": "Este hilo no está asociado con este agente.",
+  "ab16f6c37c8fcac4": "Este agente no está disponible.",
+  "b9b16c740c8f122a": "El nombre de la rutina no es válido.",
+  "9796b96d015f0254": "La ruta de la rutina no es válida.",
+  "49f3570860c97606": "No se pudo leer el archivo de la rutina o no es seguro.",
+  "6a51abd31afaf998": "La definición de la rutina no es válida.",
+  "a06a2aca149c534e": "No se encontró la rutina.",
+  "732fa6be8977d19a": "Esta rutina no está disponible."
 }

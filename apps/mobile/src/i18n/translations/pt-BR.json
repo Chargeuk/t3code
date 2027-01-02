@@ -8530,5 +8530,22 @@
   "c37824d963c45efa": "Preparação da mensagem",
   "d2ffcc5081dcf461": "Propriedade da mensagem",
   "e055e0b80df42da8": "Envio da mensagem",
-  "1502663942079065": "Não foi possível retomar a rotina."
+  "1502663942079065": "Não foi possível retomar a rotina.",
+  "cc97ac96837ac7a1": "O nome do agente é inválido.",
+  "9c28f434606a89cf": "O catálogo de agentes está indisponível.",
+  "a7d44eb367a426c1": "O agente não foi encontrado em seu catálogo original.",
+  "18c8942bd755bdd6": "O agente não foi encontrado.",
+  "4760aaee0b01c819": "O caminho do agente é inválido.",
+  "756aac918bfd95bc": "Não foi possível ler o catálogo de agentes.",
+  "49922f4e59ab201e": "O diretório do catálogo de agentes não é seguro.",
+  "7721f8a40de2a9f4": "Um arquivo do agente não pôde ser lido ou não é seguro.",
+  "559fcd86d7250ac2": "A configuração do agente contém TOML inválido.",
+  "53ac1fe82bee19ee": "Esta conversa não está associada a este agente.",
+  "ab16f6c37c8fcac4": "Este agente está indisponível.",
+  "b9b16c740c8f122a": "O nome da rotina é inválido.",
+  "9796b96d015f0254": "O caminho da rotina é inválido.",
+  "49f3570860c97606": "O arquivo da rotina não pôde ser lido ou não é seguro.",
+  "6a51abd31afaf998": "A definição da rotina é inválida.",
+  "a06a2aca149c534e": "A rotina não foi encontrada.",
+  "732fa6be8977d19a": "Esta rotina está indisponível."
 }

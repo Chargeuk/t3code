@@ -12863,5 +12863,22 @@
   "c37824d963c45efa": "Message preparation",
   "d2ffcc5081dcf461": "Message ownership",
   "e055e0b80df42da8": "Message dispatch",
-  "1502663942079065": "Could not resume Routine."
+  "1502663942079065": "Could not resume Routine.",
+  "cc97ac96837ac7a1": "The Agent name is invalid.",
+  "9c28f434606a89cf": "The Agent catalog is unavailable.",
+  "a7d44eb367a426c1": "The Agent was not found in its original catalog.",
+  "18c8942bd755bdd6": "The Agent was not found.",
+  "4760aaee0b01c819": "The Agent has an invalid path.",
+  "756aac918bfd95bc": "The Agent catalog could not be read.",
+  "49922f4e59ab201e": "The Agent catalog directory is unsafe.",
+  "7721f8a40de2a9f4": "An Agent file could not be read or is unsafe.",
+  "559fcd86d7250ac2": "The Agent configuration has invalid TOML.",
+  "53ac1fe82bee19ee": "This thread is not associated with this Agent.",
+  "ab16f6c37c8fcac4": "This Agent is unavailable.",
+  "b9b16c740c8f122a": "The Routine name is invalid.",
+  "9796b96d015f0254": "The Routine has an invalid path.",
+  "49f3570860c97606": "The Routine file could not be read or is unsafe.",
+  "6a51abd31afaf998": "The Routine definition is invalid.",
+  "a06a2aca149c534e": "The Routine was not found.",
+  "732fa6be8977d19a": "This Routine is unavailable."
 }

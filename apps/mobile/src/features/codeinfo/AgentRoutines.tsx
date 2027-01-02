@@ -1,5 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import {
+  agentCatalogDisabledReason,
+  routineCatalogDisabledReason,
   routineDiagnosticOperation,
   routineKnowledgeWarning,
 } from "@t3tools/client-runtime/state/codeinfo/agents";
@@ -42,6 +44,7 @@ export function AgentCatalog(props: {
   readonly onStart: (profileName: string) => void;
 }) {
   const gt = useGT();
+  const m = useMessages();
   const [open, setOpen] = useState(false);
   const [selection, setSelection] = useState<string | null>(null);
   const canLaunch = useAtomValue(agentsEnvironment.agentLaunch.permissionAtom(props.environmentId));
@@ -68,7 +71,9 @@ export function AgentCatalog(props: {
             <View key={agent.name} className="gap-1 p-2">
               <Text className="font-t3-semibold">{agent.name}</Text>
               {agent.description ? <Text>{agent.description}</Text> : null}
-              {agent.disabledReason ? <Text>{agent.disabledReason}</Text> : null}
+              {agent.disabledReason ? (
+                <Text>{m(agentCatalogDisabledReason(agent.disabledReason))}</Text>
+              ) : null}
               <Button
                 label={gt`Select Agent`}
                 size="compact"
@@ -101,7 +106,9 @@ export function AgentCatalog(props: {
                 <View key={routine.name} className="ps-3">
                   <Text>{routine.name}</Text>
                   {routine.description ? <Text>{routine.description}</Text> : null}
-                  {routine.disabledReason ? <Text>{routine.disabledReason}</Text> : null}
+                  {routine.disabledReason ? (
+                    <Text>{m(routineCatalogDisabledReason(routine.disabledReason))}</Text>
+                  ) : null}
                 </View>
               ))}
             </View>
@@ -300,7 +307,9 @@ export function AgentRoutinesPanel({
             <View key={agent.name} className="gap-2 rounded-xl bg-subtle p-3">
               <Text className="font-t3-semibold">{agent.name}</Text>
               {agent.description ? <Text>{agent.description}</Text> : null}
-              {agent.disabledReason ? <Text>{agent.disabledReason}</Text> : null}
+              {agent.disabledReason ? (
+                <Text>{m(agentCatalogDisabledReason(agent.disabledReason))}</Text>
+              ) : null}
               <Button
                 label={gt`Select Agent`}
                 disabled={busy || !canLaunch || !!agent.disabledReason}
@@ -313,7 +322,9 @@ export function AgentRoutinesPanel({
                 <View key={routine.name} className="gap-1 ps-3">
                   <Text>{routine.name}</Text>
                   {routine.description ? <Text>{routine.description}</Text> : null}
-                  {routine.disabledReason ? <Text>{routine.disabledReason}</Text> : null}
+                  {routine.disabledReason ? (
+                    <Text>{m(routineCatalogDisabledReason(routine.disabledReason))}</Text>
+                  ) : null}
                   <Button
                     label={gt`Select Routine`}
                     disabled={

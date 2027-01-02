@@ -13137,5 +13137,22 @@
   "c37824d963c45efa": "Förberedelse av meddelande",
   "d2ffcc5081dcf461": "Ägarskap för meddelande",
   "e055e0b80df42da8": "Skicka meddelande",
-  "1502663942079065": "Det gick inte att återuppta rutinen."
+  "1502663942079065": "Det gick inte att återuppta rutinen.",
+  "cc97ac96837ac7a1": "Agentens namn är ogiltigt.",
+  "9c28f434606a89cf": "Agentkatalogen är inte tillgänglig.",
+  "a7d44eb367a426c1": "Agenten hittades inte i sin ursprungliga katalog.",
+  "18c8942bd755bdd6": "Agenten hittades inte.",
+  "4760aaee0b01c819": "Agentens sökväg är ogiltig.",
+  "756aac918bfd95bc": "Agentkatalogen kunde inte läsas.",
+  "49922f4e59ab201e": "Agentkatalogens mapp är osäker.",
+  "7721f8a40de2a9f4": "En agentfil kunde inte läsas eller är osäker.",
+  "559fcd86d7250ac2": "Agentens konfiguration innehåller ogiltig TOML.",
+  "53ac1fe82bee19ee": "Den här tråden är inte kopplad till agenten.",
+  "ab16f6c37c8fcac4": "Den här agenten är inte tillgänglig.",
+  "b9b16c740c8f122a": "Rutinens namn är ogiltigt.",
+  "9796b96d015f0254": "Rutinens sökväg är ogiltig.",
+  "49f3570860c97606": "Rutinfilen kunde inte läsas eller är osäker.",
+  "6a51abd31afaf998": "Rutindefinitionen är ogiltig.",
+  "a06a2aca149c534e": "Rutinen hittades inte.",
+  "732fa6be8977d19a": "Den här rutinen är inte tillgänglig."
 }
