@@ -305,6 +305,16 @@ const make = Effect.gen(function* () {
       try: () => parseToml(configText),
       catch: (cause) => failure("decode profile", name, "invalid TOML", cause),
     });
+    for (const key of ["features", "tools"] as const) {
+      const value = config[key];
+      if (
+        Object.hasOwn(config, key) &&
+        (!Predicate.isObject(value) ||
+          (Object.getPrototypeOf(value) !== Object.prototype &&
+            Object.getPrototypeOf(value) !== null))
+      )
+        return yield* failure("decode profile", name, `invalid ${key} table`);
+    }
     const description = yield* read(
       root,
       catalogFile(origin, `${name}/description.md`),

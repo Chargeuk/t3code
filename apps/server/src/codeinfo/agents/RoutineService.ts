@@ -1873,7 +1873,8 @@ const make = Effect.gen(function* () {
                       if (
                         Option.isNone(projectReceipt) &&
                         (cause._tag === "ThreadManagementThreadArchivedError" ||
-                          cause._tag === "ThreadManagementWorktreeRestoreError")
+                          cause._tag === "ThreadManagementWorktreeRestoreError" ||
+                          cause._tag === "ThreadManagementProviderInstanceDisabledError")
                       )
                         return { kind: "rejected" as const };
                       return { kind: "unresolved" as const };

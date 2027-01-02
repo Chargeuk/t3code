@@ -416,83 +416,75 @@ const make = Effect.gen(function* () {
         projectId: input.projectId,
         profileName: input.profileName,
       });
+      const hasReceipt = yield* threads.hasReceipt(input.commandId);
+      if (hasReceipt && input.modelSelection === undefined)
+        return yield* error("launch", "replayed profile selection cannot be recovered");
       const effective = resolveProjectSettings(settings, input.projectId, project).settings;
       const registry = yield* providers.getProviders;
       const fallback = effective.defaultModelSelection ?? effective.fallbackModelSelection;
-      let provider =
-        registry.find(
-          (item) =>
-            item.instanceId === fallback?.instanceId &&
-            item.driver === definition.defaults.provider,
-        ) ?? registry.find((item) => item.driver === definition.defaults.provider);
       let selection = input.modelSelection;
-      const hasReceipt = yield* threads.hasReceipt(input.commandId);
       if (selection === undefined) {
-        if (!hasReceipt && definition.invalidDefaults.includes("provider"))
+        if (definition.invalidDefaults.includes("provider"))
           return yield* error("launch", "invalid profile provider default");
-        if (!hasReceipt && definition.invalidDefaults.includes("model"))
+        if (definition.invalidDefaults.includes("model"))
           return yield* error("launch", "invalid profile model default");
-        if (definition.origin.kind === "codeinfo" && definition.defaults.provider === "copilot") {
-          if (hasReceipt)
-            return yield* error("launch", "replayed profile selection cannot be recovered");
-          const adapterIds = new Set(yield* providerAdapters.list());
-          const preferredIds = new Set(
-            [
-              effective.defaultModelSelection?.instanceId,
-              effective.fallbackModelSelection?.instanceId,
-            ].filter((instanceId) => instanceId !== undefined),
-          );
-          const candidates = [
-            ...Array.from(preferredIds).flatMap((instanceId) =>
-              registry.filter((item) => item.instanceId === instanceId),
-            ),
-            ...registry.filter((item) => !preferredIds.has(item.instanceId)),
-          ];
-          provider = undefined;
-          for (const candidate of candidates) {
+        const copilotHint =
+          definition.origin.kind === "codeinfo" && definition.defaults.provider === "copilot";
+        const adapterIds = new Set(yield* providerAdapters.list());
+        const preferredIds = new Set(
+          [
+            effective.defaultModelSelection?.instanceId,
+            effective.fallbackModelSelection?.instanceId,
+          ].filter((instanceId) => instanceId !== undefined),
+        );
+        const candidates = [
+          ...Array.from(preferredIds).flatMap((instanceId) =>
+            registry.filter((item) => item.instanceId === instanceId),
+          ),
+          ...registry.filter((item) => !preferredIds.has(item.instanceId)),
+        ];
+        let provider: (typeof registry)[number] | undefined;
+        for (const candidate of candidates) {
+          if (
+            (copilotHint
+              ? candidate.driver !== "acpRegistry"
+              : candidate.driver !== definition.defaults.provider) ||
+            OrchestrationMcp.providerConstraints(candidate, adapterIds.has(candidate.instanceId))
+              .length > 0
+          ) {
+            continue;
+          }
+          if (copilotHint) {
             const configured = settings.providerInstances[candidate.instanceId];
-            if (
-              candidate.driver !== "acpRegistry" ||
-              configured?.driver !== "acpRegistry" ||
-              OrchestrationMcp.providerConstraints(candidate, adapterIds.has(candidate.instanceId))
-                .length > 0
-            ) {
-              continue;
-            }
+            if (configured?.driver !== "acpRegistry") continue;
             const decoded = yield* decodeAcpRegistrySettings(configured.config ?? {}).pipe(
               Effect.option,
             );
             if (Option.isNone(decoded) || !isCopilotAcpSettings(decoded.value)) continue;
-            if (
-              !(yield* threads.isProviderInstanceEnabledForProject({
-                projectId: input.projectId,
-                instanceId: candidate.instanceId,
-              }))
-            ) {
-              continue;
-            }
-            provider = candidate;
-            break;
           }
+          if (
+            !(yield* threads.isProviderInstanceEnabledForProject({
+              projectId: input.projectId,
+              instanceId: candidate.instanceId,
+            }))
+          ) {
+            continue;
+          }
+          provider = candidate;
+          break;
         }
         if (provider === undefined)
           return yield* error("launch", "profile provider is not configured");
         const model =
           definition.defaults.model ??
           (fallback?.instanceId === provider.instanceId ? fallback.model : undefined) ??
-          (definition.origin.kind === "codeinfo" &&
-          definition.defaults.provider === "copilot" &&
-          effective.fallbackModelSelection?.instanceId === provider.instanceId
+          (effective.fallbackModelSelection?.instanceId === provider.instanceId
             ? effective.fallbackModelSelection.model
             : undefined);
         if (model === undefined)
           return yield* error("launch", "profile provider has no default model");
         const effort = definition.defaults.reasoningEffort;
-        if (
-          !hasReceipt &&
-          provider.driver === "codex" &&
-          definition.invalidDefaults.includes("reasoningEffort")
-        )
+        if (provider.driver === "codex" && definition.invalidDefaults.includes("reasoningEffort"))
           return yield* error("launch", "invalid profile reasoning effort default");
         selection = yield* decodeModelSelection({
           instanceId: provider.instanceId,
@@ -516,6 +508,21 @@ const make = Effect.gen(function* () {
         );
         if (selectedProvider === undefined)
           return yield* error("launch", "selected provider is not configured");
+        if (input.modelSelection !== undefined) {
+          const adapterIds = new Set(yield* providerAdapters.list());
+          if (
+            OrchestrationMcp.providerConstraints(
+              selectedProvider,
+              adapterIds.has(selectedProvider.instanceId),
+            ).length > 0 ||
+            !(yield* threads.isProviderInstanceEnabledForProject({
+              projectId: input.projectId,
+              instanceId: selectedProvider.instanceId,
+            }))
+          ) {
+            return yield* error("launch", "selected provider is unavailable");
+          }
+        }
         const optionModel = OrchestrationMcp.modelCatalogSwitchedByOptions(
           selectedProvider,
           selection.model,
