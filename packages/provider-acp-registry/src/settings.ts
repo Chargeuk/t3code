@@ -68,3 +68,8 @@ export const AcpRegistrySettings = makeProviderSettingsSchema(
   },
 );
 export type AcpRegistrySettings = typeof AcpRegistrySettings.Type;
+
+export const isCopilotAcpSettings = (settings: AcpRegistrySettings): boolean =>
+  settings.source === "local"
+    ? /^copilot(\.exe|\.cmd)?$/i.test(settings.commandPath.split(/[\\/]/).pop() ?? "")
+    : settings.agentId === "github-copilot-cli";

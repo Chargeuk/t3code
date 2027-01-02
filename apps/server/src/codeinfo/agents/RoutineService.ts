@@ -1,5 +1,6 @@
 import { PositiveInt } from "@t3tools/contracts/baseSchemas";
 import * as Agents from "@t3tools/contracts/codeinfo/agents";
+import type { OrchestrationV2ConversationMessage } from "@t3tools/contracts/orchestrationV2";
 import { hashTelemetryId } from "@t3tools/shared/telemetryId";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 
@@ -426,6 +427,12 @@ const make = Effect.gen(function* () {
       return yield* markUnresolved("Routine message ownership unresolved");
     }
     const originalText = original.success;
+    const matchesInput = (message: OrchestrationV2ConversationMessage) =>
+      message.id === messageId &&
+      message.text === originalText &&
+      message.attachments.length === 0 &&
+      (message.context?.records.length ?? 0) === 0 &&
+      message.context?.guest === undefined;
     const verifyInput = Effect.fn("RoutineService.verifyAcceptedInput")(function* () {
       const projection = yield* threads
         .getProjectThreadRecords(
@@ -437,18 +444,13 @@ const make = Effect.gen(function* () {
           },
         )
         .pipe(Effect.mapError((cause) => fail("reconcile message", cause)));
-      if (
-        !projection.messages.some(
-          (message) =>
-            message.id === messageId &&
-            message.text === originalText &&
-            message.attachments.length === 0 &&
-            (message.context?.records.length ?? 0) === 0 &&
-            message.context?.guest === undefined,
-        ) ||
-        !projection.runs.some((run) => run.id === runId && run.userMessageId === messageId)
-      )
+      const message = projection.messages.find(matchesInput);
+      const run = projection.runs.find(
+        (run) => run.id === runId && run.userMessageId === messageId,
+      );
+      if (message === undefined || run === undefined)
         return yield* fail("reconcile prepared message");
+      return { message, run };
     });
     const initialInput = yield* Effect.result(verifyInput());
     if (initialInput._tag === "Failure") {
@@ -483,6 +485,40 @@ const make = Effect.gen(function* () {
     const wrongOwner = result.anchorMessageId !== active.messageId;
     const finalRun = waitMode === "delegated" ? result.resultRun : result.run;
     if (result.timedOut && !wrongOwner) return previous;
+    if (result.timedOut && result.anchorMessageId !== undefined && wrongOwner) {
+      const pending = yield* Effect.result(
+        Effect.gen(function* () {
+          const original = yield* verifyInput();
+          if (original.run.status !== "cancelled") return false;
+          const unread = yield* threads
+            .hasUnreadSteer(threadId, messageId)
+            .pipe(Effect.mapError((cause) => fail("reconcile unread message", cause)));
+          const checked = yield* verifyInput();
+          if (checked.run.status !== "cancelled") return false;
+          const current = yield* threads
+            .getProjectThreadRecords(
+              { projectId: previous.projectId, threadId },
+              ["messages", "runs"],
+              { messageIds: [messageId], runForMessageId: messageId },
+            )
+            .pipe(Effect.mapError((cause) => fail("reconcile current message", cause)));
+          const message = current.messages.find(matchesInput);
+          const run = current.runs.find((value) => value.id === message?.runId);
+          if (message === undefined || run === undefined || run.id === runId) return false;
+          return (
+            run.userMessageId === messageId ||
+            (unread && result.run?.id === run.id && run.userMessageId === result.anchorMessageId)
+          );
+        }),
+      );
+      if (pending._tag === "Success" && pending.success) return previous;
+      if (pending._tag === "Failure")
+        yield* Effect.logWarning("Routine accepted message verification failed", {
+          invocationId: previous.invocationId,
+          step: active.step,
+          cause: pending.failure,
+        });
+    }
     if (
       wrongOwner ||
       finalRun == null ||

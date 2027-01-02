@@ -404,6 +404,19 @@ const make = Effect.gen(function* () {
         : undefined;
     for (const key of Object.keys(config))
       if (
+        !(
+          origin.kind === "codeinfo" &&
+          ((key === "sandbox_mode" && config.sandbox_mode === "danger-full-access") ||
+            (key === "personality" && config.personality === "pragmatic") ||
+            (key === "projects" &&
+              Predicate.isObject(config.projects) &&
+              Object.values(config.projects).every(
+                (project) =>
+                  Predicate.isObject(project) &&
+                  Object.keys(project).length === 1 &&
+                  project.trust_level === "trusted",
+              )))
+        ) &&
         !(key === "model_reasoning_summary" && reasoningSummary !== undefined) &&
         !(key === "model_auto_compact_token_limit" && autoCompactTokenLimit !== undefined) &&
         ![
@@ -463,24 +476,27 @@ const make = Effect.gen(function* () {
             .pipe(
               Effect.mapError((cause) => failure(operation, origin.kind, "invalid path", cause)),
             )).absolutePath;
-    const root = yield* fs.realPath(origin.root).pipe(
-      Effect.catch((cause) =>
-        cause.reason._tag === "NotFound"
-          ? Effect.void
-          : Effect.fail(failure(operation, origin.kind, "unreadable catalog", cause)),
-      ),
-    );
+    const root = yield* fs
+      .realPath(origin.root)
+      .pipe(
+        Effect.catch((cause) =>
+          cause.reason._tag === "NotFound"
+            ? Effect.void
+            : Effect.fail(failure(operation, origin.kind, "unreadable catalog", cause)),
+        ),
+      );
     if (root === undefined) return undefined;
-    const resolved = yield* fs.realPath(directory).pipe(
-      Effect.catch((cause) =>
-        cause.reason._tag === "NotFound"
-          ? Effect.void
-          : Effect.fail(failure(operation, origin.kind, "unreadable catalog", cause)),
-      ),
-    );
+    const resolved = yield* fs
+      .realPath(directory)
+      .pipe(
+        Effect.catch((cause) =>
+          cause.reason._tag === "NotFound"
+            ? Effect.void
+            : Effect.fail(failure(operation, origin.kind, "unreadable catalog", cause)),
+        ),
+      );
     if (resolved === undefined) return undefined;
-    if (!within(root, resolved))
-      return yield* failure(operation, origin.kind, "unsafe directory");
+    if (!within(root, resolved)) return yield* failure(operation, origin.kind, "unsafe directory");
     return resolved;
   });
   const resolve: AgentDefinitionService["Service"]["resolve"] = Effect.fn(
@@ -517,13 +533,15 @@ const make = Effect.gen(function* () {
         const entries = yield* Effect.gen(function* () {
           const resolved = yield* catalogDirectory(origin, "list profiles");
           if (resolved === undefined) return [];
-          return yield* fs.readDirectoryEntries(resolved).pipe(
-            Effect.catch((cause) =>
-              cause.reason._tag === "NotFound"
-                ? Effect.succeed([])
-                : Effect.fail(failure("list profiles", origin.kind, "unreadable catalog", cause)),
-            ),
-          );
+          return yield* fs
+            .readDirectoryEntries(resolved)
+            .pipe(
+              Effect.catch((cause) =>
+                cause.reason._tag === "NotFound"
+                  ? Effect.succeed([])
+                  : Effect.fail(failure("list profiles", origin.kind, "unreadable catalog", cause)),
+              ),
+            );
         }).pipe(
           Effect.catch((cause) =>
             Effect.gen(function* () {

@@ -2,6 +2,7 @@ import { MessageId, type ProjectId, type ThreadId } from "@t3tools/contracts/bas
 import * as Agents from "@t3tools/contracts/codeinfo/agents";
 import { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
+import { AcpRegistrySettings, isCopilotAcpSettings } from "@t3tools/provider-acp-registry/settings";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -16,6 +17,7 @@ import * as ServerConfig from "../../config.ts";
 import * as OrchestrationMcp from "../../mcp/OrchestratorMcpService.ts";
 import * as CommandReceiptStore from "../../orchestration-v2/CommandReceiptStore.ts";
 import * as EventStore from "../../orchestration-v2/EventStore.ts";
+import * as ProviderAdapterRegistry from "../../orchestration-v2/ProviderAdapterRegistry.ts";
 import { CanRememberProjectApproval } from "../../orchestration-v2/CommandPolicy.ts";
 import * as ThreadLaunch from "../../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagement from "../../orchestration-v2/ThreadManagementService.ts";
@@ -29,6 +31,7 @@ import * as Repository from "./AgentRoutineRepository.ts";
 import { nativeAgentAssetsRoot } from "./NativeAgentAssets.ts";
 
 const decodeModelSelection = Schema.decodeUnknownEffect(ModelSelection);
+const decodeAcpRegistrySettings = Schema.decodeUnknownEffect(AcpRegistrySettings);
 
 export class NamedAgentError extends Schema.TaggedError<NamedAgentError>()("NamedAgentError", {
   operation: Schema.String,
@@ -76,6 +79,7 @@ const make = Effect.gen(function* () {
   const projects = yield* ProjectService.ProjectService;
   const settingsService = yield* ServerSettings.ServerSettingsService;
   const providers = yield* ProviderRegistry.ProviderRegistry;
+  const providerAdapters = yield* ProviderAdapterRegistry.ProviderAdapterRegistryV2;
   const threads = yield* ThreadManagement.ThreadManagementService;
   const launches = yield* ThreadLaunch.ThreadLaunchService;
   const receipts = yield* CommandReceiptStore.CommandReceiptStoreV2;
@@ -415,7 +419,7 @@ const make = Effect.gen(function* () {
       const effective = resolveProjectSettings(settings, input.projectId, project).settings;
       const registry = yield* providers.getProviders;
       const fallback = effective.defaultModelSelection ?? effective.fallbackModelSelection;
-      const provider =
+      let provider =
         registry.find(
           (item) =>
             item.instanceId === fallback?.instanceId &&
@@ -428,11 +432,59 @@ const make = Effect.gen(function* () {
           return yield* error("launch", "invalid profile provider default");
         if (!hasReceipt && definition.invalidDefaults.includes("model"))
           return yield* error("launch", "invalid profile model default");
+        if (definition.origin.kind === "codeinfo" && definition.defaults.provider === "copilot") {
+          if (hasReceipt)
+            return yield* error("launch", "replayed profile selection cannot be recovered");
+          const adapterIds = new Set(yield* providerAdapters.list());
+          const preferredIds = new Set(
+            [
+              effective.defaultModelSelection?.instanceId,
+              effective.fallbackModelSelection?.instanceId,
+            ].filter((instanceId) => instanceId !== undefined),
+          );
+          const candidates = [
+            ...Array.from(preferredIds).flatMap((instanceId) =>
+              registry.filter((item) => item.instanceId === instanceId),
+            ),
+            ...registry.filter((item) => !preferredIds.has(item.instanceId)),
+          ];
+          provider = undefined;
+          for (const candidate of candidates) {
+            const configured = settings.providerInstances[candidate.instanceId];
+            if (
+              candidate.driver !== "acpRegistry" ||
+              configured?.driver !== "acpRegistry" ||
+              OrchestrationMcp.providerConstraints(candidate, adapterIds.has(candidate.instanceId))
+                .length > 0
+            ) {
+              continue;
+            }
+            const decoded = yield* decodeAcpRegistrySettings(configured.config ?? {}).pipe(
+              Effect.option,
+            );
+            if (Option.isNone(decoded) || !isCopilotAcpSettings(decoded.value)) continue;
+            if (
+              !(yield* threads.isProviderInstanceEnabledForProject({
+                projectId: input.projectId,
+                instanceId: candidate.instanceId,
+              }))
+            ) {
+              continue;
+            }
+            provider = candidate;
+            break;
+          }
+        }
         if (provider === undefined)
           return yield* error("launch", "profile provider is not configured");
         const model =
           definition.defaults.model ??
-          (fallback?.instanceId === provider.instanceId ? fallback.model : undefined);
+          (fallback?.instanceId === provider.instanceId ? fallback.model : undefined) ??
+          (definition.origin.kind === "codeinfo" &&
+          definition.defaults.provider === "copilot" &&
+          effective.fallbackModelSelection?.instanceId === provider.instanceId
+            ? effective.fallbackModelSelection.model
+            : undefined);
         if (model === undefined)
           return yield* error("launch", "profile provider has no default model");
         const effort = definition.defaults.reasoningEffort;
