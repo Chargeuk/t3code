@@ -4085,7 +4085,11 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
           };
         };
         // Built from the variant actually sent, which drops one the catalog does not list.
-        const turnSystemPrompt = (turn: ActiveOpenCodeTurn, variant: string | undefined) =>
+        const turnSystemPrompt = (
+          turn: ActiveOpenCodeTurn,
+          variant: string | undefined,
+          profile: ProviderAdapter.ProviderAdapterProfile | undefined,
+        ) =>
           [
             orchestrationSystemPrompt,
             buildRuntimeInstructions({
@@ -4095,6 +4099,7 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
               agentFeedback: hasT3Mcp ? turn.agentFeedback : "off",
               runtimePolicy: turn.runtimePolicy,
             }),
+            ...(profile?.trustedInstructions ?? []),
           ]
             .filter(Boolean)
             .join("\n\n");
@@ -4113,7 +4118,11 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
           {
             onPromptOffer = Effect.void,
             bareCommand,
-          }: Pick<ProviderAdapter.ProviderAdapterTurnInput, "onPromptOffer" | "bareCommand"> = {},
+            profile,
+          }: Pick<
+            ProviderAdapter.ProviderAdapterTurnInput,
+            "onPromptOffer" | "bareCommand" | "profile"
+          > = {},
         ) {
           const sendIfLive =
             <A>(send: (signal: AbortSignal) => Promise<A>) =>
@@ -4135,7 +4144,7 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
           );
           const payload = {
             ...payloadWithoutVariant,
-            system: turnSystemPrompt(turn, selectedVariant),
+            system: turnSystemPrompt(turn, selectedVariant, profile),
             ...(selectedVariant === undefined ? {} : { variant: selectedVariant }),
           };
           const match = (bareCommand?.text ?? messageText)

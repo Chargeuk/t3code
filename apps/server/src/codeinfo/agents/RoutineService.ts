@@ -538,6 +538,13 @@ const make = Effect.gen(function* () {
       });
       return yield* markUnresolved("Routine message ownership unresolved");
     }
+    if (
+      [initialInput.success, terminalInput.success].some(
+        ({ run, message }) =>
+          run.status === "cancelled" && message.runId !== null && message.runId !== runId,
+      )
+    )
+      return yield* markUnresolved("Routine message ownership unresolved");
     const success = finalRun.status === "completed";
     const next: RoutineRecord = {
       ...previous,
@@ -1927,7 +1934,6 @@ const make = Effect.gen(function* () {
               } else {
                 runId = sentResult.success;
               }
-              if (runId === undefined) return yield* unresolved(fail("missing accepted run"));
               record = yield* save({
                 ...record,
                 active: {

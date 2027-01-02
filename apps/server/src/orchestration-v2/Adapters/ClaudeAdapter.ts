@@ -3148,6 +3148,7 @@ export function makeClaudeQueryOptions(input: {
   readonly supportedDialogKinds?: ClaudeQueryOptions["supportedDialogKinds"];
   readonly allowDangerouslySkipPermissions?: boolean;
   readonly appendSystemPromptFileText?: string;
+  readonly trustedInstructions?: ReadonlyArray<string>;
   // Flag settings, because a user's settings.json env beats the process env in Claude Code.
   readonly toolSearchOverride?: "true";
   /**
@@ -3323,6 +3324,7 @@ export function makeClaudeQueryOptions(input: {
                 ? `\n${T3_CODE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH}\n`
                 : "")),
         ...launchAppendSystemPrompt,
+        ...(input.trustedInstructions ?? []),
       ].join("\n\n"),
     },
     ...(deviceInstructions || browserInstructions || input.onStop !== undefined
@@ -4804,6 +4806,7 @@ export function claudeEffectiveQueryPolicyKey(
     readonly sdkSettings?: ClaudeSdkSettings;
     /** Identifies the workspace variables: a process keeps the ones it started with. */
     readonly environmentKey?: string;
+    readonly trustedInstructions?: ReadonlyArray<string>;
   },
   // Folders are fixed when a query starts, so a changed list needs a new one.
   workspace?: ProviderAdapter.ProviderAdapterRuntimePolicy["workspace"],
@@ -4820,6 +4823,7 @@ export function claudeEffectiveQueryPolicyKey(
     mcpServers: mcpOverrides.mcpServers,
     // Skill switches load at process start, so a change reopens the query.
     sdkSettings: mcpOverrides.sdkSettings,
+    trustedInstructions: mcpOverrides.trustedInstructions ?? [],
   });
 }
 
@@ -6712,6 +6716,7 @@ interface ClaudeLiveQueryContext {
   readonly launchArgSettings: ClaudeSdkSettings | undefined;
   readonly query: ClaudeAgentSdkQuerySession;
   readonly queryPolicyKey: string;
+  readonly trustedInstructions: ReadonlyArray<string>;
   /** Leaves out what may change without ending background work: folders and renewed tokens. */
   readonly backgroundWorkPolicyKey: string;
   readonly mcpToolsFingerprint: string | undefined;
@@ -17200,19 +17205,27 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           const environmentKey = ProviderAdapter.runtimePolicyEnvironmentKey(
             turnInput.runtimePolicy,
           );
+          const trustedInstructions = turnInput.profile?.trustedInstructions ?? [];
           const openedQueryPolicyKey = claudeEffectiveQueryPolicyKey(
             queryPolicy,
-            { ...mcpOverrides, environmentKey },
+            { ...mcpOverrides, environmentKey, trustedInstructions },
             turnInput.runtimePolicy.workspace,
           );
           const backgroundWorkPolicyKey = claudeEffectiveQueryPolicyKey(queryPolicy, {
             ...mcpOverrides,
+            trustedInstructions,
             environmentKey: ProviderAdapter.runtimePolicyEnvironmentAccountKey(
               turnInput.runtimePolicy,
             ),
           });
           const resumeSessionAt = yield* getNativeConversationHeadId(turnInput.providerThread);
           const existing = yield* Ref.get(queryContext);
+          const profileChanged =
+            existing !== null &&
+            (existing.trustedInstructions.length !== trustedInstructions.length ||
+              existing.trustedInstructions.some(
+                (instruction, index) => instruction !== trustedInstructions[index],
+              ));
           // Continuations keep the live process regardless of selection; one the process can
           // run live still applies, so a thread that only wakes follows its model change.
           if (
@@ -17221,6 +17234,9 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             !hasClaudeQueryEnded(existing) &&
             isClaudeProviderContinuationTurn(turnInput)
           ) {
+            if (profileChanged) {
+              return yield* new ClaudeBackgroundWorkBlocksQueryReplacementError();
+            }
             const continuationSelection = compileClaudeModelSelection(
               turnInput.modelSelection,
               yield* routedCatalogFor(existing),
@@ -17395,6 +17411,15 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               existing.lastTurn?.input.threadId === turnInput.threadId) &&
             !hasClaudeQueryEnded(existing) &&
             ((yield* liveProcessRunsBackgroundWork(existing)) ||
+              (profileChanged &&
+                (openAppToolCalls.size > 0 ||
+                  (yield* holdsScheduledWork(existing.nativeThreadId)) ||
+                  (yield* holdsBufferedWake(
+                    existing.nativeThreadId,
+                    (yield* Ref.get(wakeBuffers)).get(existing.nativeThreadId)?.messages ?? [],
+                  )) ||
+                  goalsByNativeThread.get(existing.nativeThreadId)?.status === "active" ||
+                  (yield* existing.query.hasListeningServer))) ||
               ((existing.query.lostStdioRoute?.() ||
                 existing.mcpToolsFingerprint !== mcpSession?.tools?.fingerprint) &&
                 (yield* holdsScheduledWork(existing.nativeThreadId))))
@@ -17532,6 +17557,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             onStop,
             supportedDialogKinds: ["resume_return"],
             ...(appendSystemPromptFileText === undefined ? {} : { appendSystemPromptFileText }),
+            trustedInstructions,
             ...(toolSearchOverride === undefined ? {} : { toolSearchOverride }),
             claudeInChrome,
           });
@@ -17631,6 +17657,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             launchArgSettings,
             query: querySession,
             queryPolicyKey: openedQueryPolicyKey,
+            trustedInstructions,
             backgroundWorkPolicyKey,
             mcpToolsFingerprint: mcpSession?.tools?.fingerprint,
             selection: compiledSelection,

@@ -6157,13 +6157,18 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       if (forSubagents !== state.subagentInstructions?.value) {
         state.subagentInstructions = { value: forSubagents, sessions: new Set() };
       }
-      const instructions = withGuidance(
-        buildRuntimeInstructions({
-          ...runtime,
-          model: turnInput.modelSelection.model,
-          reasoningEffort: variant,
-        }),
-      );
+      const instructions = [
+        withGuidance(
+          buildRuntimeInstructions({
+            ...runtime,
+            model: turnInput.modelSelection.model,
+            reasoningEffort: variant,
+          }),
+        ),
+        ...(turnInput.profile?.trustedInstructions ?? []),
+      ]
+        .filter(Boolean)
+        .join("\n\n");
       if (instructions !== state.instructions) {
         yield* client.session.instructions.entry.put({
           sessionID: Session.ID.make(sessionId),

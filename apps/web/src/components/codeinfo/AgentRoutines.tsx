@@ -19,7 +19,9 @@ import { T, useGT, useMessages } from "gt-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import { randomUUID } from "../../lib/utils";
+import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { agentsEnvironment } from "../../state/codeinfo/agents";
+import { environmentPresentations } from "../../state/presentation";
 import { useEnvironmentQuery } from "../../state/query";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { Button } from "../ui/button";
@@ -40,12 +42,14 @@ export function AgentRoutines(props: {
   const messages = useMessages();
   const [open, setOpen] = useState(false);
   const [message, setMessage] = useState("");
+  const [continuationMessage, setContinuationMessage] = useState("");
   const [startStep, setStartStep] = useState("1");
   const [busy, setBusy] = useState(false);
   const busyRef = useRef(false);
   const [resuming, setResuming] = useState(false);
   const resumeBusy = useRef(false);
   const launchAttempt = useRef<{ key: string; commandId: CommandId } | null>(null);
+  const continuationAttempt = useRef<{ key: string; commandId: CommandId } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const mounted = useRef(false);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Ignore asynchronous results after this panel's scope unmounts.
@@ -101,6 +105,8 @@ export function AgentRoutines(props: {
         }),
   );
   const canLaunch = useAtomValue(agentsEnvironment.agentLaunch.permissionAtom(props.environmentId));
+  const connected =
+    useAtomValue(environmentPresentations.connectionPhaseAtom(props.environmentId)) === "connected";
   const canStop = useAtomValue(agentsEnvironment.routineStop.permissionAtom(props.environmentId));
   const canResume = useAtomValue(
     agentsEnvironment.routineContinue.permissionAtom(props.environmentId),
@@ -198,6 +204,66 @@ export function AgentRoutines(props: {
           ? gt`Could not launch Agent ${{ profileName }}: ${{ reason }}`
           : gt`Could not start Routine ${{ commandName }} for ${{ profileName }}: ${{ reason }}`,
       );
+    }
+  }
+
+  async function continueAgent(profileName: string) {
+    if (
+      busyRef.current ||
+      props.threadId === null ||
+      props.currentRouteThreadKeyRef.current !== props.routeThreadKey ||
+      !appAtomRegistry.get(agentsEnvironment.agentLaunch.permissionAtom(props.environmentId)) ||
+      appAtomRegistry.get(environmentPresentations.connectionPhaseAtom(props.environmentId)) !==
+        "connected" ||
+      !continuationMessage.trim()
+    )
+      return;
+    const currentCatalog = appAtomRegistry.get(
+      agentsEnvironment.agentCatalog({
+        environmentId: props.environmentId,
+        input: { projectId: props.projectId, threadId: props.threadId },
+      }),
+    );
+    if (
+      currentCatalog._tag !== "Success" ||
+      currentCatalog.waiting ||
+      !currentCatalog.value.agents.some(
+        (agent) => agent.name === profileName && !agent.disabledReason,
+      )
+    )
+      return;
+    const input = {
+      projectId: props.projectId,
+      threadId: props.threadId,
+      reuseExistingThread: true,
+      profileName,
+      initialMessage: { text: continuationMessage, attachments: [] },
+      ...(props.modelSelection === null ? {} : { modelSelection: props.modelSelection }),
+    };
+    const key = JSON.stringify([props.environmentId, input]);
+    const attempt =
+      continuationAttempt.current?.key === key
+        ? continuationAttempt.current
+        : { key, commandId: CommandId.make(randomUUID()) };
+    continuationAttempt.current = attempt;
+    busyRef.current = true;
+    setBusy(true);
+    setError(null);
+    const result = await launch({
+      environmentId: props.environmentId,
+      input: { ...input, commandId: attempt.commandId },
+    });
+    if (!mounted.current) return;
+    busyRef.current = false;
+    setBusy(false);
+    if (props.currentRouteThreadKeyRef.current !== props.routeThreadKey) return;
+    if (result._tag === "Success") {
+      continuationAttempt.current = null;
+      setContinuationMessage("");
+    } else {
+      const reason =
+        thrownErrorMessage(squashAtomCommandFailure(result), messages) ?? gt`The request failed.`;
+      setError(gt`Could not launch Agent ${{ profileName }}: ${{ reason }}`);
     }
   }
 
@@ -338,6 +404,36 @@ export function AgentRoutines(props: {
               <T>Loading Agents…</T>
             </p>
           ) : null}
+          {threadCatalog.data?.agents
+            .filter((agent) => !agent.disabledReason)
+            .map((agent) => (
+              <div key={agent.name} className="border-t py-2">
+                <strong>{agent.name}</strong>
+                <label className="block">
+                  {gt`Continue`}
+                  <Textarea
+                    value={continuationMessage}
+                    onChange={(event) => setContinuationMessage(event.currentTarget.value)}
+                    disabled={busy}
+                  />
+                </label>
+                <Button
+                  size="xs"
+                  variant="outline"
+                  disabled={
+                    busy ||
+                    !canLaunch ||
+                    !connected ||
+                    !threadCatalog.isSuccess ||
+                    threadCatalog.isPending ||
+                    !continuationMessage.trim()
+                  }
+                  onClick={() => void continueAgent(agent.name)}
+                >
+                  {gt`Continue`}
+                </Button>
+              </div>
+            ))}
           <h3>
             <T>Start Routine</T>
           </h3>
@@ -389,6 +485,9 @@ export function AgentRoutines(props: {
                 {invocation.profileName} / {invocation.commandName}
               </strong>{" "}
               · {statusLabel(invocation.status)}
+              {invocation.currentStep !== null ? (
+                <p>{gt`Step ${{ step: invocation.currentStep }} of ${{ total: invocation.totalSteps }}`}</p>
+              ) : null}
               {invocation.diagnostic ? (
                 <p>
                   {gt`Step ${{ step: invocation.diagnostic.step }}: ${{ operation: messages(routineDiagnosticOperation(invocation.diagnostic.operation)) }}`}
