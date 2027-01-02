@@ -2,7 +2,7 @@ codeinfo_provider = "codex"
 model = "gpt-6-luna"
 model_reasoning_effort = "low"
 model_auto_compact_token_limit=180000
-hide_agent_reasoning = true
+# Hiding agent reasoning is unsupported; disabling summaries does not hide all reasoning.
 model_reasoning_summary = "none"
 web_search = "disabled"
 

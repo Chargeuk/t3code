@@ -230,6 +230,9 @@ const make = Effect.gen(function* () {
         event.payload.threadId === threadId &&
         event.payload.id === messageId &&
         event.payload.runId === runId &&
+        event.payload.attachments.length === 0 &&
+        (event.payload.context?.records.length ?? 0) === 0 &&
+        event.payload.context?.guest === undefined &&
         hashTelemetryId(event.payload.text) === preparedHash,
     )?.event;
     return event?.type === "message.updated" ? event.payload.text : undefined;
@@ -416,7 +419,12 @@ const make = Effect.gen(function* () {
         .pipe(Effect.mapError((cause) => fail("reconcile message", cause)));
       if (
         !projection.messages.some(
-          (message) => message.id === messageId && message.text === originalText,
+          (message) =>
+            message.id === messageId &&
+            message.text === originalText &&
+            message.attachments.length === 0 &&
+            (message.context?.records.length ?? 0) === 0 &&
+            message.context?.guest === undefined,
         ) ||
         !projection.runs.some((run) => run.id === runId && run.userMessageId === messageId)
       )
@@ -1850,24 +1858,22 @@ const make = Effect.gen(function* () {
                 runId = sentResult.success;
               }
               if (runId === undefined) return yield* unresolved(fail("missing accepted run"));
-              if (active.phase === "dispatching") {
-                record = yield* save({
-                  ...record,
-                  active: {
-                    step,
-                    phase: "accepted",
-                    commandId,
-                    messageId,
-                    preparedHash,
-                    waitMode,
-                    runId,
-                  },
-                  items: record.items.map((value) =>
-                    value.step === step ? { ...value, runId } : value,
-                  ),
-                  updatedAt: DateTime.formatIso(yield* DateTime.now),
-                });
-              }
+              record = yield* save({
+                ...record,
+                active: {
+                  step,
+                  phase: "accepted",
+                  commandId,
+                  messageId,
+                  preparedHash,
+                  waitMode,
+                  runId,
+                },
+                items: record.items.map((value) =>
+                  value.step === step ? { ...value, runId } : value,
+                ),
+                updatedAt: DateTime.formatIso(yield* DateTime.now),
+              });
               return record;
             }),
           );
@@ -2319,7 +2325,10 @@ const make = Effect.gen(function* () {
               (message) =>
                 message.id === active.messageId &&
                 message.runId === active.runId &&
-                message.text === text,
+                message.text === text &&
+                message.attachments.length === 0 &&
+                (message.context?.records.length ?? 0) === 0 &&
+                message.context?.guest === undefined,
             ) ||
             !projection.runs.some(
               (run) => run.id === active.runId && run.userMessageId === active.messageId,

@@ -21327,7 +21327,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 (message) =>
                   message.id === expectedMessage.messageId &&
                   message.runId === expectedMessage.runId &&
-                  message.text === expectedMessage.text,
+                  message.text === expectedMessage.text &&
+                  message.attachments.length === 0 &&
+                  (message.context?.records.length ?? 0) === 0 &&
+                  message.context?.guest === undefined,
               )
             )
               return yield* new OrchestratorDispatchError({
