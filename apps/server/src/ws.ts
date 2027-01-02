@@ -4888,6 +4888,18 @@ const layerWsRpc = (
                         }),
                     ),
                   ),
+                  currentSession.scopes.includes(AuthOrchestrationOperateScope) &&
+                    currentSession.scopes.includes(AuthFilesystemReadScope)
+                    ? sessions.verifyActive(currentSessionId).pipe(
+                        Effect.mapError(
+                          (cause) =>
+                            new RoutineService.RoutineExecutionError({
+                              operation: "authorize Knowledge admission",
+                              cause,
+                            }),
+                        ),
+                      )
+                    : undefined,
                 ),
               )
               .pipe(

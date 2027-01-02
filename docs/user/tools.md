@@ -161,8 +161,8 @@ catalog.
 Routine definition files are JSON with a nonempty `Description` and a nonempty `items` array. Items use a
 strict shape: a user message with `content` or `markdownFile`, or a re-ingest target of `sourceId`,
 `working`, or `plan_scope`. From a thread already associated with the profile, you can run ordered Routines when you have
-permission to operate in that project. If the steps selected by `startStep` include re-ingestion, you
-also need filesystem-read permission and an active session. Re-ingest can
+permission to operate in that project. If the steps selected by `startStep` include re-ingestion, you also need
+filesystem-read permission and an active session. Re-ingest can
 target the working project with `working`, or use `sourceId` when it matches that project's eligible
 indexed source. `plan_scope` uses the working project; if its optional plan handoff is missing or
 invalid, it continues with that project and reports a warning. Additional repository targets are not
@@ -172,8 +172,10 @@ step; earlier items are skipped and the remaining
 items still require their usual permissions. From the associated thread, review Routine history or
 stop a running Routine. After a server restart, T3 can reconcile accepted work without automatically
 starting another item. With permission to operate in the project, you can request **Resume** from a
-running entry in Routine history. T3 resumes only from a verified point between items when the
-remaining items are messages. Fresh-thread Routines are unavailable.
+running entry in Routine history. Resume starts from a verified point between items with the same definition. A
+remaining re-ingest can target the original working project’s eligible indexed source when the run retained its
+original working location and the caller has filesystem-read permission and an active session. Older runs without
+that information only support message continuation. Fresh-thread Routines are unavailable.
 You can start an empty named Agent thread or continue a thread already bound to that profile. Starting
 with an initial message and delegating to a named Agent are currently unavailable, including over
 linked environments.

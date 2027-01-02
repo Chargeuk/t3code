@@ -140,6 +140,7 @@ export class RoutineService extends Context.Service<
     readonly continueExistingText: (
       input: Agents.RoutineStopInput,
       verifyCaller: Effect.Effect<void, RoutineExecutionError>,
+      verifyKnowledgeCaller?: Effect.Effect<void, RoutineExecutionError>,
     ) => Effect.Effect<
       { readonly invocationId: Agents.RoutineInvocationId },
       RoutineExecutionError
@@ -815,8 +816,13 @@ const make = Effect.gen(function* () {
         if (!Number.isInteger(startStep) || startStep < 1 || startStep > definition.items.length)
           return yield* fail("validate start step");
         const executable = definition.items.slice(startStep - 1);
-        const mixed =
-          continuation === undefined && executable.some((item) => item.type === "reingest");
+        const mixed = (
+          continuation === undefined
+            ? executable
+            : definition.items.slice((existing?.currentStep ?? 1) - 1)
+        ).some((item) => item.type === "reingest");
+        if (mixed && continuation !== undefined && existing?.originalWorkingRoot === undefined)
+          return yield* fail("validate Knowledge root");
         if (mixed) {
           if (options?.verifyKnowledgeCaller === undefined)
             return yield* fail("authorize Knowledge admission");
@@ -827,6 +833,12 @@ const make = Effect.gen(function* () {
               .realPath(resolved.catalogInputs.workspaceRoot)
               .pipe(Effect.mapError((cause) => fail("resolve project root", cause)))
           : undefined;
+        if (
+          mixed &&
+          continuation !== undefined &&
+          originalWorkingRoot !== existing?.originalWorkingRoot
+        )
+          return yield* fail("validate Knowledge root");
         const intentKey = canonicalKey;
         const fingerprint = routineDefinitionFingerprint(definition);
         const now = DateTime.formatIso(yield* DateTime.now);
@@ -838,6 +850,9 @@ const make = Effect.gen(function* () {
           origin: association.origin,
           commandName,
           definitionFingerprint: fingerprint,
+          ...(continuation === undefined && originalWorkingRoot !== undefined
+            ? { originalWorkingRoot }
+            : {}),
           startStep,
           totalSteps: definition.items.length,
           waitMode,
@@ -873,10 +888,7 @@ const make = Effect.gen(function* () {
             existing.items.length !== existing.totalSteps ||
             existing.currentStep < existing.startStep ||
             existing.currentStep > existing.totalSteps ||
-            !Number.isInteger(existing.currentStep) ||
-            definition.items
-              .slice(existing.currentStep - 1)
-              .some((item) => item.type === "reingest")
+            !Number.isInteger(existing.currentStep)
           )
             return yield* fail("validate continuation");
           for (let index = 0; index < existing.items.length; index++) {
@@ -1137,6 +1149,20 @@ const make = Effect.gen(function* () {
                     )
                   )
                     return;
+                  if (item.type === "reingest") {
+                    record = yield* save({
+                      ...record,
+                      status: "failed",
+                      error: "Knowledge admission authorization failed",
+                      items: record.items.map((value) =>
+                        value.step === index + 1
+                          ? { ...value, status: "failed", outcome: "failure" }
+                          : value,
+                      ),
+                      updatedAt: DateTime.formatIso(yield* DateTime.now),
+                    });
+                    return;
+                  }
                   const key = hashTelemetryId(encodeJson([input.commandId, index + 1]));
                   const commandId = CommandId.make(`routine:${key}`);
                   const receipt = yield* receipts
@@ -1169,20 +1195,39 @@ const make = Effect.gen(function* () {
               (record.active.phase !== "knowledge" || record.active.step !== step)
             )
               return yield* fail("unresolved Knowledge admission");
+            if (record.active === null) {
+              const authority = yield* Effect.result(
+                options?.verifyKnowledgeCaller ??
+                  Effect.fail(fail("authorize Knowledge admission")),
+              );
+              if (authority._tag === "Failure") {
+                record = yield* save({
+                  ...record,
+                  status: "failed",
+                  error: "Knowledge admission authorization failed",
+                  items: record.items.map((value) =>
+                    value.step === step
+                      ? { ...value, status: "failed", outcome: "failure" }
+                      : value,
+                  ),
+                  updatedAt: DateTime.formatIso(yield* DateTime.now),
+                });
+                return yield* authority.failure;
+              }
+            }
             const targetResult =
               record.active === null
                 ? yield* Effect.result(
                     Effect.gen(function* () {
-                      if (options?.verifyKnowledgeCaller === undefined)
-                        return yield* fail("authorize Knowledge admission");
-                      yield* options.verifyKnowledgeCaller;
                       yield* threads
                         .getProjectThreadRecords({ projectId: input.projectId, threadId }, [])
                         .pipe(Effect.mapError((cause) => fail("authorize thread", cause)));
-                      return yield* resolveRoutineKnowledgeTargets(
-                        item,
-                        resolved.catalogInputs.workspaceRoot,
-                      ).pipe(
+                      const root = yield* fs
+                        .realPath(resolved.catalogInputs.workspaceRoot)
+                        .pipe(Effect.mapError((cause) => fail("resolve project root", cause)));
+                      if (root !== originalWorkingRoot)
+                        return yield* fail("validate Knowledge source");
+                      return yield* resolveRoutineKnowledgeTargets(item, root).pipe(
                         Effect.provideService(Knowledge.RepositoryKnowledge, knowledge),
                         Effect.provideService(Definitions.AgentDefinitionService, definitions),
                         Effect.provideService(Path.Path, path),
@@ -1240,11 +1285,13 @@ const make = Effect.gen(function* () {
                       const root = yield* fs
                         .realPath(current.catalogInputs.workspaceRoot)
                         .pipe(Effect.mapError((cause) => fail("resolve project root", cause)));
+                      if (root !== originalWorkingRoot)
+                        return yield* fail("validate Knowledge source");
+                      yield* options.verifyKnowledgeCaller;
                       const selected = yield* knowledge
                         .resolve({ root })
                         .pipe(Effect.mapError((cause) => fail("resolve Knowledge source", cause)));
                       if (
-                        root !== originalWorkingRoot ||
                         selected.root !== root ||
                         selected.source?.sourceId !== sourceId ||
                         selected.source.indexedAt === null
@@ -1630,42 +1677,86 @@ const make = Effect.gen(function* () {
                 );
                 if (sentResult._tag === "Failure") {
                   const cause = sentResult.failure;
-                  const after = yield* receipts
-                    .getByCommandId(commandId)
-                    .pipe(Effect.mapError((error) => fail("read receipt", error)));
-                  const rejected =
-                    Option.isSome(after) &&
-                    after.value.threadId === threadId &&
-                    after.value.commandType === "message.dispatch" &&
-                    after.value.status === "rejected";
-                  const refusedBeforeDispatch =
-                    Option.isNone(after) &&
-                    (cause._tag === "ThreadManagementThreadArchivedError" ||
-                      cause._tag === "ThreadManagementWorktreeRestoreError") &&
-                    Option.isNone(
-                      yield* receipts
-                        .getProjectByCommandId(commandId)
-                        .pipe(Effect.mapError((error) => fail("read project receipt", error))),
-                    );
-                  if (rejected || refusedBeforeDispatch)
+                  const evidence = yield* Effect.result(
+                    Effect.gen(function* () {
+                      const after = yield* receipts
+                        .getByCommandId(commandId)
+                        .pipe(Effect.mapError((error) => fail("read receipt", error)));
+                      if (
+                        Option.isSome(after) &&
+                        after.value.threadId === threadId &&
+                        after.value.commandType === "message.dispatch" &&
+                        after.value.status === "rejected"
+                      )
+                        return { kind: "rejected" as const };
+                      if (Option.isNone(after)) {
+                        const projectReceipt = yield* receipts
+                          .getProjectByCommandId(commandId)
+                          .pipe(Effect.mapError((error) => fail("read project receipt", error)));
+                        if (
+                          Option.isNone(projectReceipt) &&
+                          (cause._tag === "ThreadManagementThreadArchivedError" ||
+                            cause._tag === "ThreadManagementWorktreeRestoreError")
+                        )
+                          return { kind: "rejected" as const };
+                        return { kind: "unresolved" as const };
+                      }
+                      const acceptedId = yield* acceptedRun(commandId, threadId, messageId);
+                      const projection = yield* threads
+                        .getProjectThreadRecords(
+                          { projectId: input.projectId, threadId },
+                          ["messages", "runs"],
+                          { messageIds: [messageId], runIds: [acceptedId] },
+                        )
+                        .pipe(Effect.mapError((error) => fail("reconcile message", error)));
+                      if (
+                        !projection.messages.some(
+                          (message) =>
+                            message.id === messageId &&
+                            message.runId === acceptedId &&
+                            message.text === active.preparedMessage,
+                        ) ||
+                        !projection.runs.some(
+                          (run) => run.id === acceptedId && run.userMessageId === messageId,
+                        )
+                      )
+                        return { kind: "unresolved" as const };
+                      return { kind: "accepted" as const, runId: acceptedId };
+                    }),
+                  );
+                  if (evidence._tag === "Failure")
+                    yield* Effect.logWarning("Routine message reconciliation failed", {
+                      invocationId,
+                      cause: evidence.failure,
+                      dispatchCause: cause,
+                    });
+                  if (evidence._tag === "Success" && evidence.success.kind === "accepted") {
+                    runId = evidence.success.runId;
+                  } else {
+                    const rejected =
+                      evidence._tag === "Success" && evidence.success.kind === "rejected";
                     record = yield* save({
                       ...record,
-                      active: null,
-                      status: "failed",
-                      error: "Message dispatch rejected",
+                      ...(rejected ? { active: null } : {}),
+                      status: rejected ? "failed" : "unresolved",
+                      error: rejected
+                        ? "Message dispatch rejected"
+                        : "Routine message ownership unresolved",
                       items: record.items.map((value) =>
-                        value.step === step
+                        rejected && value.step === step
                           ? { ...value, status: "failed", outcome: "failure" }
                           : value,
                       ),
                       updatedAt: DateTime.formatIso(yield* DateTime.now),
                     });
-                  return yield* fail("dispatch message", cause);
+                    return yield* fail("dispatch message", cause);
+                  }
+                } else {
+                  const sent = sentResult.success;
+                  if (sent.message.id !== messageId || sent.message.text !== active.preparedMessage)
+                    return yield* fail("match accepted message");
+                  runId = yield* acceptedRun(commandId, threadId, messageId);
                 }
-                const sent = sentResult.success;
-                if (sent.message.id !== messageId || sent.message.text !== active.preparedMessage)
-                  return yield* fail("match accepted message");
-                runId = yield* acceptedRun(commandId, threadId, messageId);
               }
               if (active.phase === "accepted" && Option.isNone(receipt))
                 return yield* fail("missing accepted receipt");
@@ -1849,7 +1940,7 @@ const make = Effect.gen(function* () {
   });
   const continueExistingText: RoutineService["Service"]["continueExistingText"] = Effect.fn(
     "RoutineService.continueExistingText",
-  )(function* (input, verifyCaller) {
+  )(function* (input, verifyCaller, verifyKnowledgeCaller) {
     yield* verifyCaller;
     const hint = yield* repository
       .get(input.invocationId)
@@ -1884,7 +1975,10 @@ const make = Effect.gen(function* () {
     ]);
     const admission = yield* startOwner(
       launch,
-      { waitMode: hint.waitMode },
+      {
+        waitMode: hint.waitMode,
+        ...(verifyKnowledgeCaller === undefined ? {} : { verifyKnowledgeCaller }),
+      },
       encodeJson(hint.origin),
       key,
       undefined,
@@ -1944,7 +2038,9 @@ const make = Effect.gen(function* () {
           (record.status !== "running" && record.status !== "queued") ||
           record.threadId === null ||
           record.waitMode === undefined ||
-          (record.active !== null && record.active.phase !== "knowledge") ||
+          (record.active !== null &&
+            record.active.phase !== "knowledge" &&
+            record.active.phase !== "admitting") ||
           (record.active === null && !record.stopRequested)
         )
           return;
@@ -1989,6 +2085,46 @@ const make = Effect.gen(function* () {
           .pipe(Effect.mapError((cause) => fail("authorize thread", cause)));
         if (active === null) {
           yield* stop({ invocationId, projectId: record.projectId, threadId: record.threadId });
+          return;
+        }
+        if (active.phase === "admitting") {
+          yield* controlLocks.withLock(
+            CommandId.make(invocationId),
+            Effect.gen(function* () {
+              const latest = yield* repository
+                .get(invocationId)
+                .pipe(Effect.mapError((cause) => fail("reload progress", cause)));
+              if (
+                latest === null ||
+                (encodeJson(latest) !== encodeJson(record) &&
+                  !(
+                    latest.version === record.version + 1 &&
+                    latest.stopRequested &&
+                    !record.stopRequested &&
+                    encodeJson({
+                      ...latest,
+                      version: record.version,
+                      stopRequested: false,
+                      updatedAt: record.updatedAt,
+                    }) === encodeJson(record)
+                  ))
+              )
+                return yield* fail("concurrent Knowledge progress");
+              const next: RoutineRecord = {
+                ...latest,
+                status: "unresolved",
+                error: "Knowledge admission identity or targets unresolved",
+              };
+              const updated = { ...next, updatedAt: DateTime.formatIso(yield* DateTime.now) };
+              if (
+                !(yield* repository
+                  .replace(updated, latest.version)
+                  .pipe(Effect.mapError((cause) => fail("save Knowledge recovery", cause))))
+              )
+                return yield* fail("concurrent Knowledge progress");
+              return { ...updated, version: latest.version + 1 };
+            }),
+          );
           return;
         }
         if (active.phase === "knowledge") {

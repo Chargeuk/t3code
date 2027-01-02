@@ -49,6 +49,7 @@ const RecordSchema = Schema.Struct({
   origin: Origin,
   commandName: Schema.String,
   definitionFingerprint: Schema.String,
+  originalWorkingRoot: Schema.optionalKey(Schema.String),
   startStep: Schema.Number,
   totalSteps: Schema.Number,
   waitMode: Schema.optionalKey(Schema.Literals(["terminal", "delegated"])),
@@ -135,6 +136,7 @@ const immutable = (r: RoutineRecord) =>
     r.startStep,
     r.totalSteps,
     ...(r.waitMode === undefined ? [] : [r.waitMode]),
+    ...(r.originalWorkingRoot === undefined ? [] : [r.originalWorkingRoot]),
   ]);
 const originJson = (o: Association["origin"]) =>
   JSON.stringify(
