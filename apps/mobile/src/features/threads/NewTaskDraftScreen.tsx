@@ -227,19 +227,23 @@ export function NewTaskDraftScreen(props: {
   const launchScope = useRef<{ environmentId: string; projectId: string; draftKey: string } | null>(
     null,
   );
+  const launchEnvironmentId = selectedProject?.environmentId;
+  const launchProjectId = selectedProject?.id;
+  const launchDraftKey = flow.draftKey;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps pending RPC navigation scoped to the committed project and draft until cleanup
   useLayoutEffect(() => {
     launchScope.current =
-      selectedProject && flow.draftKey
+      launchEnvironmentId !== undefined && launchProjectId !== undefined && launchDraftKey
         ? {
-            environmentId: selectedProject.environmentId,
-            projectId: selectedProject.id,
-            draftKey: flow.draftKey,
+            environmentId: launchEnvironmentId,
+            projectId: launchProjectId,
+            draftKey: launchDraftKey,
           }
         : null;
     return () => {
       launchScope.current = null;
     };
-  }, [selectedProject?.environmentId, selectedProject?.id, flow.draftKey]);
+  }, [launchEnvironmentId, launchProjectId, launchDraftKey]);
   const launchAgent = useAtomCommand(agentsEnvironment.agentLaunch, { reportFailure: false });
   // selectedProject falls back to the environment's first project; remember only a chosen one.
   const hasExplicitProject =
@@ -1177,14 +1181,15 @@ export function NewTaskDraftScreen(props: {
         environmentId: selectedProject.environmentId,
         input: {
           ...input,
+          creationSource: "mobile",
           commandId: attempt.commandId,
           threadId: attempt.threadId,
           reuseExistingThread: false,
         },
       }),
     );
-    const result = AsyncResult.isFailure(settled) ? settled : settled.value;
-    agentLaunch.finish(!AsyncResult.isFailure(result));
+    const result = settled._tag === "Failure" ? settled : settled.value;
+    agentLaunch.finish(result._tag === "Success");
     setLaunchingAgent(false);
     const scope = launchScope.current;
     if (
@@ -1195,7 +1200,7 @@ export function NewTaskDraftScreen(props: {
       appAtomRegistry.get(composerDraftsAtom)[draftKey] !== originalDraft
     )
       return;
-    if (AsyncResult.isFailure(result)) {
+    if (result._tag === "Failure") {
       const detail = errorDisplayMessage(squashAtomCommandFailure(result), m) ?? gt`Try again.`;
       Dialog.alert(
         gt`Could not start thread`,

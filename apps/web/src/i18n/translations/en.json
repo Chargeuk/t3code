@@ -12873,6 +12873,7 @@
   "49922f4e59ab201e": "The Agent catalog directory is unsafe.",
   "7721f8a40de2a9f4": "An Agent file could not be read or is unsafe.",
   "559fcd86d7250ac2": "The Agent configuration has invalid TOML.",
+  "98555dfac4c9b8e4": ["The Agent configuration has an invalid ", ["key"], " table."],
   "53ac1fe82bee19ee": "This thread is not associated with this Agent.",
   "ab16f6c37c8fcac4": "This Agent is unavailable.",
   "b9b16c740c8f122a": "The Routine name is invalid.",

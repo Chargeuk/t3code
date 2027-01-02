@@ -237,7 +237,10 @@ function CatalogContents({
       runAtomCommand(
         appAtomRegistry,
         agentsEnvironment.agentLaunch,
-        { environmentId, input: { ...input, commandId: attempt.commandId } },
+        {
+          environmentId,
+          input: { ...input, creationSource: "mobile", commandId: attempt.commandId },
+        },
         { reportFailure: false },
       ),
     );

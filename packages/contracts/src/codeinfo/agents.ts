@@ -44,6 +44,7 @@ export const AgentLaunchInput = Schema.Struct({
   projectId: ProjectId,
   commandId: CommandId,
   profileName: TrimmedNonEmptyString,
+  creationSource: Schema.optionalKey(Schema.Literals(["web", "mobile"])),
   threadId: Schema.optionalKey(ThreadId),
   reuseExistingThread: Schema.optionalKey(Schema.Boolean),
   commandName: Schema.optionalKey(TrimmedNonEmptyString),

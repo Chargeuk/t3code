@@ -13413,6 +13413,7 @@
   "49922f4e59ab201e": "El directorio del catálogo de agentes no es seguro.",
   "7721f8a40de2a9f4": "No se pudo leer un archivo del agente o no es seguro.",
   "559fcd86d7250ac2": "La configuración del agente contiene TOML no válido.",
+  "98555dfac4c9b8e4": ["La configuración del agente contiene una tabla «", ["key"], "» no válida."],
   "53ac1fe82bee19ee": "Este hilo no está asociado con este agente.",
   "ab16f6c37c8fcac4": "Este agente no está disponible.",
   "b9b16c740c8f122a": "El nombre de la rutina no es válido.",

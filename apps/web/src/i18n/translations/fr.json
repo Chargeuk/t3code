@@ -13466,6 +13466,7 @@
   "49922f4e59ab201e": "Le répertoire du catalogue d’agents n’est pas sûr.",
   "7721f8a40de2a9f4": "Un fichier de l’agent n’a pas pu être lu ou n’est pas sûr.",
   "559fcd86d7250ac2": "La configuration de l’agent contient du TOML invalide.",
+  "98555dfac4c9b8e4": ["La configuration de l’agent contient une table « ", ["key"], " » invalide."],
   "53ac1fe82bee19ee": "Ce fil n’est pas associé à cet agent.",
   "ab16f6c37c8fcac4": "Cet agent est indisponible.",
   "b9b16c740c8f122a": "Le nom de la routine est invalide.",

@@ -13661,6 +13661,7 @@
   "49922f4e59ab201e": "Das Verzeichnis des Agentenkatalogs ist unsicher.",
   "7721f8a40de2a9f4": "Eine Agentendatei konnte nicht gelesen werden oder ist unsicher.",
   "559fcd86d7250ac2": "Die Agentenkonfiguration enthält ungültiges TOML.",
+  "98555dfac4c9b8e4": ["Die Agentenkonfiguration enthält eine ungültige Tabelle „", ["key"], "“."],
   "53ac1fe82bee19ee": "Dieser Thread ist diesem Agenten nicht zugeordnet.",
   "ab16f6c37c8fcac4": "Dieser Agent ist nicht verfügbar.",
   "b9b16c740c8f122a": "Der Routine-Name ist ungültig.",

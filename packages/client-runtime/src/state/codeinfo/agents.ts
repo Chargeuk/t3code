@@ -89,6 +89,11 @@ export function agentCatalogDisabledReason(reason: string) {
       return msg("An Agent file could not be read or is unsafe.");
     case "invalid TOML":
       return msg("The Agent configuration has invalid TOML.");
+    case "invalid features table":
+    case "invalid tools table": {
+      const key = reason === "invalid features table" ? "features" : "tools";
+      return msg`The Agent configuration has an invalid ${{ key }} table.`;
+    }
     case "thread has no matching profile association":
       return msg("This thread is not associated with this Agent.");
     default:

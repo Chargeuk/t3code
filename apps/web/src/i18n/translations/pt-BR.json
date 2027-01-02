@@ -13367,6 +13367,7 @@
   "49922f4e59ab201e": "O diretório do catálogo de agentes não é seguro.",
   "7721f8a40de2a9f4": "Um arquivo do agente não pôde ser lido ou não é seguro.",
   "559fcd86d7250ac2": "A configuração do agente contém TOML inválido.",
+  "98555dfac4c9b8e4": ["A configuração do agente contém uma tabela “", ["key"], "” inválida."],
   "53ac1fe82bee19ee": "Esta conversa não está associada a este agente.",
   "ab16f6c37c8fcac4": "Este agente está indisponível.",
   "b9b16c740c8f122a": "O nome da rotina é inválido.",

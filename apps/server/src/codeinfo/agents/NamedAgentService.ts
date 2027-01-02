@@ -327,7 +327,7 @@ const make = Effect.gen(function* () {
               : { context: input.initialMessage.context }),
             ...(selection === undefined ? {} : { modelSelection: selection }),
             createdBy: "user",
-            creationSource: "web",
+            creationSource: input.creationSource ?? "web",
             dispatchMode: { type: "queue_after_active" },
           },
           { managesProviders: authority.managesProviders },
@@ -558,7 +558,7 @@ const make = Effect.gen(function* () {
           })
           .pipe(Effect.mapError((cause) => error("launch", "invalid workspace", cause))),
         createdBy: "user",
-        creationSource: "web",
+        creationSource: input.creationSource ?? "web",
         onAccepted: (threadId, replayed) =>
           replayed
             ? Effect.fail(error("launch", "replayed empty launch has unverified original intent"))

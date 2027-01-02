@@ -458,6 +458,7 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
           environmentId,
           input: {
             ...input,
+            creationSource: "mobile",
             commandId: attempt.commandId,
             threadId: attempt.threadId,
             reuseExistingThread: false,

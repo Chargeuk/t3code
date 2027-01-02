@@ -246,7 +246,11 @@ export function AgentRoutinesPanel({
     setError(null);
     const result = await launch({
       environmentId,
-      input: { ...input, commandId: attempt.current.commandId },
+      input: {
+        ...input,
+        ...(selection.routine ? {} : { creationSource: "mobile" as const }),
+        commandId: attempt.current.commandId,
+      },
     });
     setBusy(false);
     if (AsyncResult.isFailure(result)) {

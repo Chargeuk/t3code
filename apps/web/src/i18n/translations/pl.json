@@ -14284,6 +14284,7 @@
   "49922f4e59ab201e": "Katalog z agentami jest niebezpieczny.",
   "7721f8a40de2a9f4": "Nie udało się odczytać pliku agenta lub jest on niebezpieczny.",
   "559fcd86d7250ac2": "Konfiguracja agenta zawiera nieprawidłowy TOML.",
+  "98555dfac4c9b8e4": ["Konfiguracja agenta zawiera nieprawidłową tabelę „", ["key"], "”."],
   "53ac1fe82bee19ee": "Ten wątek nie jest powiązany z tym agentem.",
   "ab16f6c37c8fcac4": "Ten agent jest niedostępny.",
   "b9b16c740c8f122a": "Nazwa rutyny jest nieprawidłowa.",
