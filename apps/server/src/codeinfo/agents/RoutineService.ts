@@ -177,7 +177,7 @@ const make = Effect.gen(function* () {
   >();
   const fail = (operation: string, cause?: unknown) =>
     new RoutineExecutionError({ operation, ...(cause === undefined ? {} : { cause }) });
-  const acceptedRun = Effect.fn("RoutineService.acceptedRun")(function* (
+  const acceptedEvidence = Effect.fn("RoutineService.acceptedEvidence")(function* (
     commandId: CommandId,
     threadId: NonNullable<RoutineRecord["threadId"]>,
     messageId: MessageId,
@@ -191,7 +191,7 @@ const make = Effect.gen(function* () {
       receipt.value.commandType !== "message.dispatch" ||
       receipt.value.threadId !== threadId
     )
-      return yield* fail("reconcile receipt");
+      return null;
     const recorded = yield* events.readByCommandId({ commandId }).pipe(
       Stream.runCollect,
       Effect.mapError((cause) => fail("read accepted events", cause)),
@@ -205,8 +205,35 @@ const make = Effect.gen(function* () {
         : [],
     );
     if (runs.length !== 1 || runs[0] === undefined) return yield* fail("reconcile accepted run");
-    return runs[0];
+    return { runId: runs[0], recorded };
   });
+  const acceptedRun = Effect.fn("RoutineService.acceptedRun")(function* (
+    commandId: CommandId,
+    threadId: NonNullable<RoutineRecord["threadId"]>,
+    messageId: MessageId,
+  ) {
+    const evidence = yield* acceptedEvidence(commandId, threadId, messageId);
+    if (evidence === null) return yield* fail("reconcile receipt");
+    return evidence.runId;
+  });
+  const authoredText = (
+    evidence: NonNullable<Effect.Success<ReturnType<typeof acceptedEvidence>>>,
+    threadId: NonNullable<RoutineRecord["threadId"]>,
+    messageId: MessageId,
+    runId: NonNullable<NonNullable<RoutineRecord["active"]>["runId"]>,
+    preparedHash: string,
+  ) => {
+    const event = Array.from(evidence.recorded).find(
+      ({ event }) =>
+        event.type === "message.updated" &&
+        event.threadId === threadId &&
+        event.payload.threadId === threadId &&
+        event.payload.id === messageId &&
+        event.payload.runId === runId &&
+        hashTelemetryId(event.payload.text) === preparedHash,
+    )?.event;
+    return event?.type === "message.updated" ? event.payload.text : undefined;
+  };
   const finishKnowledge = Effect.fn("RoutineService.finishKnowledge")(function* (
     record: RoutineRecord,
   ) {
@@ -317,48 +344,8 @@ const make = Effect.gen(function* () {
       active.runId === undefined
     )
       return yield* fail("reconcile invocation");
-    if ((yield* acceptedRun(active.commandId, threadId, active.messageId)) !== active.runId)
-      return yield* fail("reconcile accepted run");
-    const projection = yield* threads
-      .getProjectThreadRecords({ projectId: previous.projectId, threadId }, ["messages", "runs"], {
-        messageIds: [active.messageId],
-        runIds: [active.runId],
-      })
-      .pipe(Effect.mapError((cause) => fail("reconcile message", cause)));
-    if (
-      !projection.messages.some((message) => message.id === active.messageId) ||
-      !projection.runs.some(
-        (run) => run.id === active.runId && run.userMessageId === active.messageId,
-      )
-    )
-      return yield* fail("reconcile accepted run");
-    if (
-      previous.intentKey.startsWith("routine-v1:") &&
-      (active.preparedHash === undefined ||
-        !projection.messages.some(
-          (message) =>
-            message.id === active.messageId &&
-            hashTelemetryId(message.text) === active.preparedHash,
-        ))
-    )
-      return yield* fail("reconcile prepared message");
-    const result = yield* threads
-      .waitForThread({
-        projectId: previous.projectId,
-        threadId,
-        runId: active.runId,
-        timeoutMs,
-        includeWaitAnchor: true,
-        ...(waitMode === "delegated" ? { untilDelegatedWorkSettled: true } : {}),
-      })
-      .pipe(Effect.mapError((cause) => fail("wait for run", cause)));
-    const wrongOwner = result.anchorMessageId !== active.messageId;
-    const finalRun = waitMode === "delegated" ? result.resultRun : result.run;
-    if (result.timedOut && !wrongOwner) return previous;
-    if (
-      wrongOwner ||
-      finalRun == null ||
-      !["completed", "failed", "cancelled", "interrupted", "rolled_back"].includes(finalRun.status)
+    const markUnresolved = Effect.fn("RoutineService.markAcceptedUnresolved")(function* (
+      error: "Routine message ownership unresolved" | "Native wait returned no terminal outcome",
     ) {
       const latest = yield* repository
         .get(previous.invocationId)
@@ -382,9 +369,7 @@ const make = Effect.gen(function* () {
       const unresolved: RoutineRecord = {
         ...latest,
         status: "unresolved",
-        error: wrongOwner
-          ? "Routine message ownership unresolved"
-          : "Native wait returned no terminal outcome",
+        error,
         updatedAt: DateTime.formatIso(yield* DateTime.now),
       };
       if (
@@ -394,6 +379,100 @@ const make = Effect.gen(function* () {
       )
         return yield* fail("concurrent progress");
       return { ...unresolved, version: latest.version + 1 };
+    });
+    const commandId = active.commandId;
+    const messageId = active.messageId;
+    const runId = active.runId;
+    const original = yield* Effect.result(
+      Effect.gen(function* () {
+        if (active.preparedHash === undefined) return yield* fail("reconcile prepared message");
+        const evidence = yield* acceptedEvidence(commandId, threadId, messageId);
+        if (evidence === null || evidence.runId !== runId)
+          return yield* fail("reconcile accepted run");
+        const text = authoredText(evidence, threadId, messageId, runId, active.preparedHash);
+        if (text === undefined) return yield* fail("reconcile prepared message");
+        return text;
+      }),
+    );
+    if (original._tag === "Failure") {
+      yield* Effect.logWarning("Routine accepted message verification failed", {
+        invocationId: previous.invocationId,
+        step: active.step,
+        cause: original.failure,
+      });
+      return yield* markUnresolved("Routine message ownership unresolved");
+    }
+    const originalText = original.success;
+    const verifyInput = Effect.fn("RoutineService.verifyAcceptedInput")(function* () {
+      const projection = yield* threads
+        .getProjectThreadRecords(
+          { projectId: previous.projectId, threadId },
+          ["messages", "runs"],
+          {
+            messageIds: [messageId],
+            runIds: [runId],
+          },
+        )
+        .pipe(Effect.mapError((cause) => fail("reconcile message", cause)));
+      if (
+        !projection.messages.some(
+          (message) => message.id === messageId && message.text === originalText,
+        ) ||
+        !projection.runs.some((run) => run.id === runId && run.userMessageId === messageId)
+      )
+        return yield* fail("reconcile prepared message");
+    });
+    const initialInput = yield* Effect.result(verifyInput());
+    if (initialInput._tag === "Failure") {
+      yield* Effect.logWarning("Routine accepted message verification failed", {
+        invocationId: previous.invocationId,
+        step: active.step,
+        cause: initialInput.failure,
+      });
+      return yield* markUnresolved("Routine message ownership unresolved");
+    }
+    const wait = yield* Effect.result(
+      threads
+        .waitForThread({
+          projectId: previous.projectId,
+          threadId,
+          runId: active.runId,
+          timeoutMs,
+          includeWaitAnchor: true,
+          ...(waitMode === "delegated" ? { untilDelegatedWorkSettled: true } : {}),
+        })
+        .pipe(Effect.mapError((cause) => fail("wait for run", cause))),
+    );
+    if (wait._tag === "Failure") {
+      yield* Effect.logWarning("Routine accepted message wait failed", {
+        invocationId: previous.invocationId,
+        step: active.step,
+        cause: wait.failure,
+      });
+      return yield* markUnresolved("Routine message ownership unresolved");
+    }
+    const result = wait.success;
+    const wrongOwner = result.anchorMessageId !== active.messageId;
+    const finalRun = waitMode === "delegated" ? result.resultRun : result.run;
+    if (result.timedOut && !wrongOwner) return previous;
+    if (
+      wrongOwner ||
+      finalRun == null ||
+      !["completed", "failed", "cancelled", "interrupted", "rolled_back"].includes(finalRun.status)
+    )
+      return yield* markUnresolved(
+        wrongOwner
+          ? "Routine message ownership unresolved"
+          : "Native wait returned no terminal outcome",
+      );
+    const terminalInput = yield* Effect.result(verifyInput());
+    if (terminalInput._tag === "Failure") {
+      yield* Effect.logWarning("Routine accepted message verification failed", {
+        invocationId: previous.invocationId,
+        step: active.step,
+        cause: terminalInput.failure,
+      });
+      return yield* markUnresolved("Routine message ownership unresolved");
     }
     const success = finalRun.status === "completed";
     const next: RoutineRecord = {
@@ -1542,9 +1621,7 @@ const make = Effect.gen(function* () {
           const key = hashTelemetryId(encodeJson([input.commandId, step]));
           const commandId = CommandId.make(`routine:${key}`);
           const messageId = MessageId.make(`routine:${key}`);
-          const preparedHash =
-            prepared.kind === "instruction" ? hashTelemetryId(prepared.instruction) : undefined;
-          if (preparedHash === undefined) return yield* fail("missing prepared hash");
+          const preparedHash = hashTelemetryId(prepared.instruction);
           const controlled = yield* controlLocks.withLock(
             input.commandId,
             Effect.gen(function* () {
@@ -1601,9 +1678,7 @@ const make = Effect.gen(function* () {
                     commandId,
                     messageId,
                     preparedHash,
-                    ...(prepared?.kind === "instruction"
-                      ? { preparedMessage: prepared.instruction }
-                      : {}),
+                    preparedMessage: prepared.instruction,
                     waitMode,
                   },
                   items: record.items.map((value) =>
@@ -1641,12 +1716,6 @@ const make = Effect.gen(function* () {
               );
               if (receiptResult._tag === "Failure") return yield* unresolved(receiptResult.failure);
               const receipt = receiptResult.success;
-              if (
-                Option.isSome(receipt) &&
-                (receipt.value.threadId !== threadId ||
-                  receipt.value.commandType !== "message.dispatch")
-              )
-                return yield* unresolved(fail("conflicting receipt"));
               let runId = active.runId;
               if (Option.isSome(receipt)) return yield* unresolved(fail("conflicting receipt"));
               const projectReceipt = yield* Effect.result(
@@ -2206,7 +2275,8 @@ const make = Effect.gen(function* () {
             active.phase !== "accepted" ||
             active.runId === undefined ||
             active.commandId === undefined ||
-            active.messageId === undefined
+            active.messageId === undefined ||
+            active.preparedHash === undefined
           )
             return { applied: true };
           const itemKey = hashTelemetryId(encodeJson([commandId, active.step]));
@@ -2224,21 +2294,20 @@ const make = Effect.gen(function* () {
             !current.items.some((item) => item.step === active.step && item.runId === active.runId)
           )
             return { applied: true };
-          const receipt = yield* receipts
-            .getByCommandId(active.commandId)
-            .pipe(Effect.mapError((cause) => fail("read receipt", cause)));
-          if (
-            Option.isNone(receipt) ||
-            receipt.value.status !== "accepted" ||
-            receipt.value.commandType !== "message.dispatch" ||
-            receipt.value.threadId !== input.threadId
-          )
-            return { applied: true };
-          if (
-            (yield* acceptedRun(active.commandId, input.threadId, active.messageId)) !==
-            active.runId
-          )
-            return { applied: true };
+          const evidence = yield* acceptedEvidence(
+            active.commandId,
+            input.threadId,
+            active.messageId,
+          );
+          if (evidence === null || evidence.runId !== active.runId) return { applied: true };
+          const text = authoredText(
+            evidence,
+            input.threadId,
+            active.messageId,
+            active.runId,
+            active.preparedHash,
+          );
+          if (text === undefined) return { applied: true };
           const projection = yield* threads
             .getProjectThreadRecords(input, ["messages", "runs"], {
               messageIds: [active.messageId],
@@ -2247,7 +2316,10 @@ const make = Effect.gen(function* () {
             .pipe(Effect.mapError((cause) => fail("reconcile message", cause)));
           if (
             !projection.messages.some(
-              (message) => message.id === active.messageId && message.runId === active.runId,
+              (message) =>
+                message.id === active.messageId &&
+                message.runId === active.runId &&
+                message.text === text,
             ) ||
             !projection.runs.some(
               (run) => run.id === active.runId && run.userMessageId === active.messageId,
@@ -2260,6 +2332,7 @@ const make = Effect.gen(function* () {
               threadId: input.threadId,
               runId: active.runId,
               followRestart: true,
+              expectedMessage: { messageId: active.messageId, runId: active.runId, text },
               commandId: CommandId.make(
                 `routine-stop:${hashTelemetryId(encodeJson([input.invocationId, active.runId]))}`,
               ),

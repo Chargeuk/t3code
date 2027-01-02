@@ -254,12 +254,29 @@ function CatalogContents({
         {catalog?.agents.length === 0 ? (
           <Text color={theme.muted}>{m(msg("No Agents available."))}</Text>
         ) : null}
+        {!canLaunch &&
+        !busy &&
+        !launching &&
+        result._tag === "Success" &&
+        ((!readOnly && !disabled && catalog?.agents.some((agent) => !agent.disabledReason)) ||
+          (readOnly &&
+            threadId !== undefined &&
+            catalog?.agents.some(
+              (agent) =>
+                !agent.disabledReason && agent.routines.some((routine) => !routine.disabledReason),
+            ))) ? (
+          <Text color={theme.secondary}>
+            {m(msg("You do not have permission to launch Agents or Routines."))}
+          </Text>
+        ) : null}
         {catalog?.agents.map((agent) => (
           <View key={agent.name} layout={{ gap: 2 }}>
             <Text color={theme.foreground}>{agent.name}</Text>
             {agent.description ? <Text color={theme.secondary}>{agent.description}</Text> : null}
             {agent.disabledReason ? (
-              <Text color={theme.danger}>{m(agentCatalogDisabledReason(agent.disabledReason))}</Text>
+              <Text color={theme.danger}>
+                {m(agentCatalogDisabledReason(agent.disabledReason))}
+              </Text>
             ) : null}
             {!readOnly ? (
               <Button

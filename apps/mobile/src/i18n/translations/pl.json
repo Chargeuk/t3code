@@ -9229,5 +9229,6 @@
   "49f3570860c97606": "Nie udało się odczytać pliku rutyny lub jest on niebezpieczny.",
   "6a51abd31afaf998": "Definicja rutyny jest nieprawidłowa.",
   "a06a2aca149c534e": "Nie znaleziono rutyny.",
-  "732fa6be8977d19a": "Ta rutyna jest niedostępna."
+  "732fa6be8977d19a": "Ta rutyna jest niedostępna.",
+  "123908e0424f656e": "Nie masz uprawnień do uruchamiania agentów ani procedur."
 }

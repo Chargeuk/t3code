@@ -283,6 +283,11 @@ export interface ThreadManagementInterruptInput {
   readonly runId?: RunId;
   /** Target the current restart continuation of the named run. */
   readonly followRestart?: boolean;
+  readonly expectedMessage?: {
+    readonly messageId: MessageId;
+    readonly runId: RunId;
+    readonly text: string;
+  };
   readonly reason?: string;
   /** The thread whose agent asked for the stop. */
   readonly stoppedBy?: OrchestrationV2ThreadReference;
@@ -2196,6 +2201,14 @@ const make = Effect.gen(function* () {
   const interruptThread: ThreadManagementServiceShape["interruptThread"] = Effect.fn(
     "ThreadManagementService.interruptThread",
   )(function* (input) {
+    if (
+      input.expectedMessage !== undefined &&
+      (input.followRestart !== true || input.runId !== input.expectedMessage.runId)
+    )
+      return yield* new ThreadManagementThreadNotInterruptibleError({
+        threadId: input.threadId,
+        runId: input.expectedMessage.runId,
+      });
     const explicitRun =
       input.runId === undefined
         ? undefined
@@ -2207,14 +2220,17 @@ const make = Effect.gen(function* () {
       });
     }
     if (input.followRestart === true && explicitRun !== undefined) {
-      const result = yield* orchestrator.interruptRunFollowingRestart({
-        type: "run.interrupt",
-        threadId: input.threadId,
-        commandId: input.commandId,
-        runId: explicitRun.id,
-        ...(input.reason === undefined ? {} : { reason: input.reason }),
-        ...(input.stoppedBy === undefined ? {} : { stoppedBy: input.stoppedBy }),
-      });
+      const result = yield* orchestrator.interruptRunFollowingRestart(
+        {
+          type: "run.interrupt",
+          threadId: input.threadId,
+          commandId: input.commandId,
+          runId: explicitRun.id,
+          ...(input.reason === undefined ? {} : { reason: input.reason }),
+          ...(input.stoppedBy === undefined ? {} : { stoppedBy: input.stoppedBy }),
+        },
+        input.expectedMessage,
+      );
       if (result.dispatch !== undefined) {
         return { type: "interrupt_requested", run: result.run, dispatch: result.dispatch } as const;
       }

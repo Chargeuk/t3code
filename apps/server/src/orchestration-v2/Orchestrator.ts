@@ -633,6 +633,11 @@ export interface OrchestratorV2Shape {
   ) => Effect.Effect<boolean, OrchestratorProjectionError>;
   readonly interruptRunFollowingRestart: (
     command: Extract<OrchestrationV2Command, { readonly type: "run.interrupt" }>,
+    expectedMessage?: {
+      readonly messageId: MessageId;
+      readonly runId: RunId;
+      readonly text: string;
+    },
   ) => Effect.Effect<
     { readonly run: OrchestrationV2Run; readonly dispatch?: OrchestratorV2DispatchResult },
     OrchestratorV2Error
@@ -21295,7 +21300,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   });
 
   const interruptRunFollowingRestart: OrchestratorV2Shape["interruptRunFollowingRestart"] =
-    Effect.fn("Orchestrator.interruptRunFollowingRestart")(function* (command) {
+    Effect.fn("Orchestrator.interruptRunFollowingRestart")(function* (command, expectedMessage) {
       return yield* threadDispatch.withLock(
         command.threadId,
         Effect.gen(function* () {
@@ -21310,6 +21315,26 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               commandType: command.type,
               cause: `Run ${command.runId} no longer exists.`,
             });
+          }
+          if (expectedMessage !== undefined) {
+            const { messages } = yield* loadProjectionForCommand(command, ["messages"], {
+              messageIds: [expectedMessage.messageId],
+            });
+            if (
+              source.id !== expectedMessage.runId ||
+              source.userMessageId !== expectedMessage.messageId ||
+              !messages.some(
+                (message) =>
+                  message.id === expectedMessage.messageId &&
+                  message.runId === expectedMessage.runId &&
+                  message.text === expectedMessage.text,
+              )
+            )
+              return yield* new OrchestratorDispatchError({
+                commandId: command.commandId,
+                commandType: command.type,
+                cause: "Owned message no longer matches the expected run and input.",
+              });
           }
           const workOwner = Effect.fnUntraced(function* (run: OrchestrationV2Run) {
             if ((run.restartCancelledBackgroundWork?.length ?? 0) === 0) return run;

@@ -67,6 +67,16 @@ export function AgentCatalog(props: {
           {catalog.error ? <Text>{catalog.error}</Text> : null}
           {catalog.data === null && !catalog.error ? <Text>{gt`Loading Agents…`}</Text> : null}
           {catalog.data?.agents.length === 0 ? <Text>{gt`No Agents available.`}</Text> : null}
+          {!canLaunch &&
+          !props.disabled &&
+          !props.busy &&
+          catalog.isSuccess &&
+          !catalog.error &&
+          catalog.data?.agents.some((agent) => !agent.disabledReason) ? (
+            <Text>
+              <T>You do not have permission to launch Agents or Routines.</T>
+            </Text>
+          ) : null}
           {catalog.data?.agents.map((agent) => (
             <View key={agent.name} className="gap-1 p-2">
               <Text className="font-t3-semibold">{agent.name}</Text>
@@ -301,6 +311,15 @@ export function AgentRoutinesPanel({
           {catalog.isPending ? (
             <Text>
               <T>Loading Agents…</T>
+            </Text>
+          ) : null}
+          {!canLaunch &&
+          !busy &&
+          catalog.isSuccess &&
+          !catalog.error &&
+          catalog.data?.agents.some((agent) => !agent.disabledReason) ? (
+            <Text>
+              <T>You do not have permission to launch Agents or Routines.</T>
             </Text>
           ) : null}
           {catalog.data?.agents.map((agent) => (

@@ -8603,5 +8603,6 @@
   "49f3570860c97606": "Le fichier de la routine n’a pas pu être lu ou n’est pas sûr.",
   "6a51abd31afaf998": "La définition de la routine est invalide.",
   "a06a2aca149c534e": "La routine est introuvable.",
-  "732fa6be8977d19a": "Cette routine est indisponible."
+  "732fa6be8977d19a": "Cette routine est indisponible.",
+  "123908e0424f656e": "Vous n’avez pas la permission de lancer des agents ou des routines."
 }

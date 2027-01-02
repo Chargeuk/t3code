@@ -8343,5 +8343,6 @@
   "49f3570860c97606": "Rutinfilen kunde inte läsas eller är osäker.",
   "6a51abd31afaf998": "Rutindefinitionen är ogiltig.",
   "a06a2aca149c534e": "Rutinen hittades inte.",
-  "732fa6be8977d19a": "Den här rutinen är inte tillgänglig."
+  "732fa6be8977d19a": "Den här rutinen är inte tillgänglig.",
+  "123908e0424f656e": "Du har inte behörighet att starta agenter eller rutiner."
 }

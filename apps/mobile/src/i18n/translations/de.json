@@ -8743,5 +8743,6 @@
   "49f3570860c97606": "Die Routine-Datei konnte nicht gelesen werden oder ist unsicher.",
   "6a51abd31afaf998": "Die Routine-Definition ist ungültig.",
   "a06a2aca149c534e": "Die Routine wurde nicht gefunden.",
-  "732fa6be8977d19a": "Diese Routine ist nicht verfügbar."
+  "732fa6be8977d19a": "Diese Routine ist nicht verfügbar.",
+  "123908e0424f656e": "Du hast keine Berechtigung, Agenten oder Routinen zu starten."
 }
