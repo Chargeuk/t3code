@@ -13,6 +13,7 @@ export const routineDefinitionFingerprint = (definition: RoutineDefinition): str
 const routineDiagnosticOperations = {
   "Message preparation failed": "message_preparation",
   "Message dispatch rejected": "message_dispatch",
+  "Routine continuation authorization failed": "message_dispatch",
   "Routine message ownership unresolved": "message_ownership",
   "Native wait returned no terminal outcome": "message_wait",
   "Routine definition unavailable or changed": "definition",
@@ -944,7 +945,7 @@ const make = Effect.gen(function* () {
                 item.status !== "completed" ||
                 item.outcome !== "success" ||
                 item.runId === null ||
-                item.resultRunId !== item.runId
+                item.resultRunId === null
               )
                 return yield* fail("validate continuation prefix");
               const key = hashTelemetryId(encodeJson([input.commandId, step]));
@@ -954,13 +955,58 @@ const make = Effect.gen(function* () {
                 MessageId.make(`routine:${key}`),
               );
               if (runId !== item.runId) return yield* fail("validate continuation prefix");
-              const projection = yield* threads
-                .getProjectThreadRecords({ projectId: input.projectId, threadId }, ["runs"], {
-                  runIds: [runId],
-                })
-                .pipe(Effect.mapError((cause) => fail("validate continuation run", cause)));
-              if (!projection.runs.some((run) => run.id === runId && run.status === "completed"))
-                return yield* fail("validate continuation prefix");
+              if (item.resultRunId === runId) {
+                const projection = yield* threads
+                  .getProjectThreadRecords({ projectId: input.projectId, threadId }, ["runs"], {
+                    runIds: [runId],
+                  })
+                  .pipe(Effect.mapError((cause) => fail("validate continuation run", cause)));
+                if (!projection.runs.some((run) => run.id === runId && run.status === "completed"))
+                  return yield* fail("validate continuation prefix");
+              } else {
+                const messageId = MessageId.make(`routine:${key}`);
+                const scoped = yield* threads
+                  .getProjectThreadRecords(
+                    { projectId: input.projectId, threadId },
+                    ["messages", "runs"],
+                    { messageIds: [messageId], runIds: [runId] },
+                  )
+                  .pipe(Effect.mapError((cause) => fail("validate continuation run", cause)));
+                if (
+                  !scoped.messages.some(
+                    (message) => message.id === messageId && message.runId === runId,
+                  ) ||
+                  !scoped.runs.some((run) => run.id === runId && run.userMessageId === messageId)
+                )
+                  return yield* fail("validate continuation prefix");
+                const waited = yield* threads
+                  .waitForThread({
+                    projectId: input.projectId,
+                    threadId,
+                    runId,
+                    timeoutMs: 1,
+                    includeWaitAnchor: true,
+                    ...(waitMode === "delegated" ? { untilDelegatedWorkSettled: true } : {}),
+                  })
+                  .pipe(Effect.mapError((cause) => fail("validate continuation run", cause)));
+                const result = waitMode === "delegated" ? waited.resultRun : waited.run;
+                const currentMessage = yield* threads
+                  .getProjectThreadRecords({ projectId: input.projectId, threadId }, ["messages"], {
+                    messageIds: [messageId],
+                  })
+                  .pipe(Effect.mapError((cause) => fail("validate continuation message", cause)));
+                if (
+                  !currentMessage.messages.some(
+                    (message) => message.id === messageId && message.runId === runId,
+                  ) ||
+                  waited.timedOut ||
+                  waited.anchorMessageId !== messageId ||
+                  result == null ||
+                  result.id !== item.resultRunId ||
+                  result.status !== "completed"
+                )
+                  return yield* fail("validate continuation prefix");
+              }
             }
           }
           yield* continuation.verifyCaller;
@@ -1060,9 +1106,62 @@ const make = Effect.gen(function* () {
           return yield* fail("reconcile invocation");
         for (let index = record.currentStep - 1; index < definition.items.length; index++) {
           if (record.stopRequested) return record;
-          if (continuation !== undefined) yield* continuation.verifyCaller;
           const item = definition.items[index];
           if (item === undefined) return yield* fail("invalid item");
+          if (continuation !== undefined) {
+            const live = yield* Effect.result(continuation.verifyCaller);
+            if (live._tag === "Failure") {
+              yield* controlLocks.withLock(
+                input.commandId,
+                Effect.gen(function* () {
+                  const latest = yield* repository
+                    .get(invocationId)
+                    .pipe(Effect.mapError((cause) => fail("reload progress", cause)));
+                  if (
+                    latest === null ||
+                    encodeJson(latest) !== encodeJson(record) ||
+                    latest.status !== "running" ||
+                    latest.stopRequested ||
+                    latest.active !== null ||
+                    latest.currentStep !== index + 1 ||
+                    latest.items.filter((value) => value.step === index + 1).length !== 1 ||
+                    !latest.items.some(
+                      (value) =>
+                        value.step === index + 1 &&
+                        value.status === "pending" &&
+                        value.outcome === null &&
+                        value.runId === null &&
+                        value.resultRunId === null &&
+                        value.knowledgeRunId === null &&
+                        (value.knowledgeOutcomes?.length ?? 0) === 0,
+                    )
+                  )
+                    return;
+                  const key = hashTelemetryId(encodeJson([input.commandId, index + 1]));
+                  const commandId = CommandId.make(`routine:${key}`);
+                  const receipt = yield* receipts
+                    .getByCommandId(commandId)
+                    .pipe(Effect.mapError((cause) => fail("read receipt", cause)));
+                  const projectReceipt = yield* receipts
+                    .getProjectByCommandId(commandId)
+                    .pipe(Effect.mapError((cause) => fail("read project receipt", cause)));
+                  if (Option.isNone(receipt) && Option.isNone(projectReceipt))
+                    record = yield* save({
+                      ...record,
+                      status: "failed",
+                      error: "Routine continuation authorization failed",
+                      items: record.items.map((value) =>
+                        value.step === index + 1
+                          ? { ...value, status: "failed", outcome: "failure" }
+                          : value,
+                      ),
+                      updatedAt: DateTime.formatIso(yield* DateTime.now),
+                    });
+                }),
+              );
+              return yield* live.failure;
+            }
+          }
           if (item.type === "reingest") {
             const step = index + 1;
             if (
@@ -1383,8 +1482,30 @@ const make = Effect.gen(function* () {
                 encodeJson(currentAssociation.origin) !== encodeJson(record.origin)
               )
                 return yield* fail("validate association");
-              if (record.active === null && continuation !== undefined)
-                yield* continuation.verifyCaller;
+              if (record.active === null && continuation !== undefined) {
+                const live = yield* Effect.result(continuation.verifyCaller);
+                if (live._tag === "Failure") {
+                  const receipt = yield* receipts
+                    .getByCommandId(commandId)
+                    .pipe(Effect.mapError((cause) => fail("read receipt", cause)));
+                  const projectReceipt = yield* receipts
+                    .getProjectByCommandId(commandId)
+                    .pipe(Effect.mapError((cause) => fail("read project receipt", cause)));
+                  if (Option.isNone(receipt) && Option.isNone(projectReceipt))
+                    record = yield* save({
+                      ...record,
+                      status: "failed",
+                      error: "Routine continuation authorization failed",
+                      items: record.items.map((value) =>
+                        value.step === step
+                          ? { ...value, status: "failed", outcome: "failure" }
+                          : value,
+                      ),
+                      updatedAt: DateTime.formatIso(yield* DateTime.now),
+                    });
+                  return yield* live.failure;
+                }
+              }
               if (record.active === null)
                 record = yield* save({
                   ...record,
@@ -1737,6 +1858,7 @@ const make = Effect.gen(function* () {
       hint === null ||
       hint.projectId !== input.projectId ||
       hint.threadId !== input.threadId ||
+      hint.active?.phase === "knowledge" ||
       hint.waitMode === undefined
     )
       return yield* fail("validate continuation");
